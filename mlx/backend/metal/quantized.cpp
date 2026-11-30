@@ -516,7 +516,15 @@ void qmv(
         "_b_",
         bits,
         B > 1 ? "_batch_1" : "_batch_0");
-    kernel = d.get_kernel(kname);
+    kernel = get_quantized_kernel_wrapped(
+        d,
+        kname,
+        f32_out ? "qmv_fast_bf16_f16_f32" : "qmv_fast_bf16_f16",
+        mode,
+        type_string,
+        group_size,
+        bits,
+        B > 1);
   } else {
     concatenate(
         kname,
@@ -1974,7 +1982,15 @@ void gather_qmv(
         "_b_",
         bits,
         "_hgs_0");
-    kernel = d.get_kernel(kname);
+    kernel = get_quantized_kernel_wrapped(
+        d,
+        kname,
+        "gather_qmv_fast_bf16_f16",
+        mode,
+        type_string,
+        group_size,
+        bits,
+        false);
   } else {
     concatenate(
         kname,
