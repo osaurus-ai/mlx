@@ -128,4 +128,6 @@ instantiate_quantized_all_types(nvfp4, 16, 4, 1)
 instantiate_quantized_all_types_missing_global_scale(mxfp4, 32, 4)
 instantiate_quantized_all_types_missing_global_scale(mxfp8, 32, 8)
 instantiate_quantized_all_types_missing_global_scale(nvfp4, 16, 4)
+instantiate_quantized_all_types(fp8, 128, 8, 0)
+instantiate_quantized_all_types_missing_global_scale(fp8, 128, 8)
 // clang-format on
