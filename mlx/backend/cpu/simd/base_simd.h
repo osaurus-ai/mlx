@@ -30,6 +30,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <algorithm>
+#include <cstring>
 #include <complex>
 #include <functional>
 #include <limits>
