@@ -356,7 +356,6 @@ void MetalAllocator::release(Buffer buffer) {
       active_memory_.load(std::memory_order_relaxed) - buf->length(),
       std::memory_order_relaxed);
   num_resources_--;
-  residency_sets_.erase(buf);
   lk.unlock();
   auto pool = metal::new_scoped_memory_pool();
   buf->release();
