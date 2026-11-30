@@ -536,3 +536,72 @@ TEST_CASE("test fast quantized matmul token bfloat16") {
   check_quantized_matmul_token_typed<bfloat16_t>(4, 1, 8e-3f);
   check_quantized_matmul_token_typed<bfloat16_t>(8, 1, 8e-3f);
 }
+
+TEST_CASE("test metal affine qmv non-fast K unrolled tail parity") {
+  if (!metal::is_available()) {
+    return;
+  }
+  const std::vector<int> ks = {768, 1408, 2816};
+  const std::vector<int> bits_list = {2, 3, 4, 5, 6, 8};
+  const std::vector<int> gs_list = {32, 64, 128};
+  const std::vector<Dtype> dtypes = {float16, bfloat16, float32};
+  for (int K : ks) {
+    for (int gs : gs_list) {
+      if (K % gs != 0) continue;
+      for (int bits : bits_list) {
+        for (Dtype dt : dtypes) {
+          int N = 131;
+          float inv_sqrt_k = 1.0f / std::sqrt(static_cast<float>(K));
+          auto w = astype(random::normal({N, K}, float32) * inv_sqrt_k, dt);
+          auto x = astype(random::normal({1, K}, float32), dt);
+          auto q = quantize(w, gs, bits, "affine");
+          auto w_dq = dequantize(q[0], q[1], q[2], gs, bits, "affine", std::nullopt, dt);
+          auto ref = astype(
+              matmul(astype(x, float32), transpose(astype(w_dq, float32))), dt);
+          auto got =
+              quantized_matmul(x, q[0], q[1], q[2], true, gs, bits, "affine");
+          eval(ref, got);
+          float tol = dt == float32 ? 1e-4f : (dt == float16 ? 5e-3f : 2e-2f);
+          CHECK(allclose(astype(got, float32), astype(ref, float32), 1e-2, tol)
+                    .item<bool>());
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("test metal sdpa d256 matches cpu reference") {
+  if (!metal::is_available()) {
+    return;
+  }
+  for (Dtype dt : {float16, bfloat16}) {
+    auto q = astype(random::normal({1, 4, 512, 256}, float32), dt);
+    auto k = astype(random::normal({1, 4, 512, 256}, float32), dt);
+    auto v = astype(random::normal({1, 4, 512, 256}, float32), dt);
+    float scale = 1.0f / std::sqrt(256.0f);
+    auto gpu_out = astype(
+        fast::scaled_dot_product_attention(q, k, v, scale, -1, "causal", std::nullopt, std::nullopt, false, Device::gpu),
+        float32);
+    auto cpu_out = astype(
+        fast::scaled_dot_product_attention(
+            astype(q, float32), astype(k, float32), astype(v, float32), scale, -1, "causal", std::nullopt, std::nullopt, false, Device::cpu),
+        float32);
+    eval(gpu_out, cpu_out);
+    CHECK(allclose(gpu_out, cpu_out, 2e-2, 2e-2).item<bool>());
+  }
+}
+
+TEST_CASE("test metal int8 nax finite group sum overflow stays finite") {
+  if (!metal::is_available()) {
+    return;
+  }
+  for (Dtype dt : {float16, bfloat16}) {
+    int M = 64, K = 1024, N = 128;
+    auto w = astype(random::uniform(-0.05f, 0.05f, {N, K}, float32), dt);
+    auto x = full({M, K}, 1024.0f, dt);
+    auto q = quantize(w, 64, 4, "affine");
+    auto out = quantized_matmul(x, q[0], q[1], q[2], true, 64, 4, "affine");
+    eval(out);
+    CHECK(all(isfinite(out)).item<bool>());
+  }
+}

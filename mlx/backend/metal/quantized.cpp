@@ -1176,7 +1176,7 @@ std::pair<array, array> quantize_rows_int8(
   int rows = ceildiv(M, row_align) * row_align;
   array x_q({rows, K}, int8, nullptr, {});
   x_q.set_data(allocator::malloc(x_q.nbytes()));
-  array x_s({rows, 2, K / group_size}, float32, nullptr, {});
+  array x_s({rows, 3, K / group_size}, float32, nullptr, {});
   x_s.set_data(allocator::malloc(x_s.nbytes()));
   compute_encoder.add_temporaries({x_q, x_s});
 
