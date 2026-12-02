@@ -4815,6 +4815,53 @@ TEST_CASE("test affine quantized matmul accumulates in float32 on the cpu") {
   }
 }
 
+TEST_CASE("test affine quantize of a NaN weight") {
+  // A NaN weight gets the largest code on each device, as Metal and CUDA
+  // give it (their min returns the other operand for NaN). It takes no part
+  // in the group's scale and bias, so the other codes do not change: compare
+  // with the row where it is the value of its neighbour.
+  auto w = reshape(astype(arange(64), float32) / 64.0f - 0.5f, {1, 64});
+  auto at5 = equal(arange(64), array(5));
+  auto w_nan = where(at5, array(NAN), w);
+  auto w_ref = where(at5, array(4.0f / 64.0f - 0.5f), w);
+  // 4-bit codes: element 5 is in bits 20 to 23 of the first word.
+  auto keep = where(
+      equal(arange(8), array(0)),
+      array(~(0xFu << 20), uint32),
+      array(0xFFFFFFFFu, uint32));
+  for (auto device : {Device::cpu, Device::gpu}) {
+    if (device == Device::gpu && !metal::is_available()) {
+      continue;
+    }
+    INFO("device " << (device == Device::cpu ? "cpu" : "gpu"));
+    auto q = quantize(w_nan, 64, 4, "affine", std::nullopt, device);
+    auto r = quantize(w_ref, 64, 4, "affine", std::nullopt, device);
+    auto word = take(flatten(q[0]), array(0));
+    auto code =
+        bitwise_and(right_shift(word, array(20, uint32)), array(15, uint32));
+    CHECK_EQ(code.item<uint32_t>(), 15);
+    CHECK(
+        array_equal(
+            bitwise_and(flatten(q[0]), keep), bitwise_and(flatten(r[0]), keep))
+            .item<bool>());
+    CHECK(array_equal(q[1], r[1]).item<bool>());
+    CHECK(array_equal(q[2], r[2]).item<bool>());
+  }
+}
+
+TEST_CASE("test qqmm of a block of zeros") {
+  // A block of zeros has scale 0, which has no E8M0 exponent (log2(0) is
+  // -inf). It gets the smallest scale, and the product is 0.
+  StreamContext sc(Device::cpu);
+  auto w = astype(
+      reshape(astype(arange(128 * 128), float32) / 16384.0f - 0.5f, {128, 128}),
+      bfloat16);
+  auto q = quantize(w, 32, 8, "mxfp8");
+  auto x = zeros({1, 128}, bfloat16);
+  auto y = qqmm(x, q[0], q[1], 32, 8, "mxfp8");
+  CHECK(array_equal(y, zeros({1, 128}, bfloat16)).item<bool>());
+}
+
 TEST_CASE("test repeat") {
   auto data = array({13, 3, 16, 6, 14, 4, 15, 5, 11, 1, 12, 2}, {3, 2, 2});
   auto repeat_axis_0 = repeat(data, 2, 0);
