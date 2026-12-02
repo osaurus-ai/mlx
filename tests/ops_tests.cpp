@@ -8333,3 +8333,23 @@ TEST_CASE("test complex64 remainder of a large or nan quotient") {
   CHECK(std::isnan(n.real()));
   CHECK_EQ(n.imag(), 1.0f);
 }
+
+TEST_CASE("test scatter and scan with more than 2^31 elements") {
+  // About 4.3 GB of memory: runs only with MLX_TEST_LARGE=1.
+  if (std::getenv("MLX_TEST_LARGE") == nullptr) {
+    return;
+  }
+  StreamContext sc(Device::cpu);
+  const int n = (1 << 30) + 4;
+  {
+    // One update of 2 * n elements: more than INT_MAX.
+    auto y = scatter(
+        zeros({1, 2, n}, uint8), {array({0})}, ones({1, 1, 2, n}, uint8), {0});
+    CHECK(all(equal(y, array(1, uint8))).item<bool>());
+  }
+  {
+    // A scan over a size-one axis: 2 * n rows, more than INT_MAX.
+    auto c = cumsum(ones({2, n, 1}, int8), 2);
+    CHECK(all(equal(c, array(1, int8))).item<bool>());
+  }
+}
