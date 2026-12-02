@@ -2776,41 +2776,47 @@ std::vector<array> compare_abs_negative(const std::vector<array>& in) {
 } // namespace
 
 TEST_CASE("test compiled integer unary ops wrap around") {
-  // Scope switch to the cpu: compile() builds these kernels with the CPU JIT.
-  StreamContext sc(Device::cpu);
-  const int32_t imax = std::numeric_limits<int32_t>::max();
-  const int32_t imin = std::numeric_limits<int32_t>::min();
-  const int64_t lmax = std::numeric_limits<int64_t>::max();
-  const int64_t lmin = std::numeric_limits<int64_t>::min();
-  std::vector<int32_t> v32 = {imin, imin + 1, -1, 0, 1, imax};
-  std::vector<int64_t> v64 = {lmin, lmin + 1, -1, 0, 1, lmax};
+  // Each device builds the fused kernels with its own compiler.
+  for (auto device : {Device::cpu, Device::gpu}) {
+    if (device == Device::gpu && !metal::is_available()) {
+      continue;
+    }
+    INFO("device " << (device == Device::cpu ? "cpu" : "gpu"));
+    StreamContext sc(device);
+    const int32_t imax = std::numeric_limits<int32_t>::max();
+    const int32_t imin = std::numeric_limits<int32_t>::min();
+    const int64_t lmax = std::numeric_limits<int64_t>::max();
+    const int64_t lmin = std::numeric_limits<int64_t>::min();
+    std::vector<int32_t> v32 = {imin, imin + 1, -1, 0, 1, imax};
+    std::vector<int64_t> v64 = {lmin, lmin + 1, -1, 0, 1, lmax};
 
-  // Expected for x = MIN, MIN + 1, -1, 0, 1, MAX.
-  std::vector<std::vector<bool>> expected = {
-      {true, false, false, false, false, false}, // abs(x) < 0
-      {false, true, true, true, true, true}, // abs(x) >= 0
-      {false, true, true, false, false, false}, // -x > 0
-      {true, false, false, false, true, true}, // -x < 0
-      {true, false, false, true, false, false}, // -x == x
-  };
-  auto compiled = compile(compare_abs_negative);
-  auto check = [&](const std::vector<array>& inputs) {
-    auto out = compiled(inputs);
-    REQUIRE_EQ(out.size(), 5);
-    for (int i = 0; i < 5; ++i) {
-      array want(expected[i].begin(), {6}, bool_);
-      CHECK(same(out[i], want));
-    }
-  };
-  auto fresh = [](const auto& v, Dtype dtype) {
-    std::vector<array> inputs;
-    for (int i = 0; i < 5; ++i) {
-      inputs.push_back(array(v.begin(), {6}, dtype));
-    }
-    return inputs;
-  };
-  check(fresh(v32, int32));
-  check(fresh(v64, int64));
+    // Expected for x = MIN, MIN + 1, -1, 0, 1, MAX.
+    std::vector<std::vector<bool>> expected = {
+        {true, false, false, false, false, false}, // abs(x) < 0
+        {false, true, true, true, true, true}, // abs(x) >= 0
+        {false, true, true, false, false, false}, // -x > 0
+        {true, false, false, false, true, true}, // -x < 0
+        {true, false, false, true, false, false}, // -x == x
+    };
+    auto compiled = compile(compare_abs_negative);
+    auto check = [&](const std::vector<array>& inputs) {
+      auto out = compiled(inputs);
+      REQUIRE_EQ(out.size(), 5);
+      for (int i = 0; i < 5; ++i) {
+        array want(expected[i].begin(), {6}, bool_);
+        CHECK(same(out[i], want));
+      }
+    };
+    auto fresh = [](const auto& v, Dtype dtype) {
+      std::vector<array> inputs;
+      for (int i = 0; i < 5; ++i) {
+        inputs.push_back(array(v.begin(), {6}, dtype));
+      }
+      return inputs;
+    };
+    check(fresh(v32, int32));
+    check(fresh(v64, int64));
+  }
 }
 
 // The cases below check the integer sums and products that do not go through
