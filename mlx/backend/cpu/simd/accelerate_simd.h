@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <cmath>
 #include <complex>
+#include <type_traits>
 
 #include "mlx/backend/cpu/simd/base_simd.h"
 
@@ -74,7 +75,10 @@ struct Simd {
   Simd<T, N>(Simd<U, N> other) : value(convert_lanes<U>(other.value)) {}
 
   template <typename U>
-  Simd<T, N>(U v) : value(v){};
+  Simd<T, N>(U v) : value(v) {
+    static_assert(
+        !is_float_to_int_cast_v<T, U>, "convert with saturating_cast first");
+  };
 
   Simd<T, N>(Simd<T, N / 2> x, Simd<T, N / 2> y) {
     value = asd::make<typename asd::Vector<scalar_t, N>::packed_t>(
@@ -171,18 +175,23 @@ Simd<bool, N> operator!(Simd<T, N> v) {
   return asd::convert<char>(!v.value);
 }
 
-#define SIMD_DEFAULT_BINARY(OP)                                              \
-  template <typename T, typename U, int N>                                   \
-  Simd<T, N> operator OP(Simd<T, N> x, U y) {                                \
-    return asd::convert<typename Simd<T, N>::scalar_t>(x.value OP y);        \
-  }                                                                          \
-  template <typename T1, typename T2, int N>                                 \
-  Simd<T2, N> operator OP(T1 x, Simd<T2, N> y) {                             \
-    return asd::convert<typename Simd<T2, N>::scalar_t>(x OP y.value);       \
-  }                                                                          \
-  template <typename T1, typename T2, int N>                                 \
-  Simd<T1, N> operator OP(Simd<T1, N> x, Simd<T2, N> y) {                    \
-    return asd::convert<typename Simd<T1, N>::scalar_t>(x.value OP y.value); \
+#define SIMD_DEFAULT_BINARY(OP)                                               \
+  template <typename T, typename U, int N>                                    \
+  Simd<T, N> operator OP(Simd<T, N> x, U y) {                                 \
+    static_assert(                                                            \
+        !is_float_to_int_cast_v<T, U>, "convert with saturating_cast first"); \
+    return asd::convert<typename Simd<T, N>::scalar_t>(x.value OP y);         \
+  }                                                                           \
+  template <typename T1, typename T2, int N>                                  \
+  Simd<T2, N> operator OP(T1 x, Simd<T2, N> y) {                              \
+    static_assert(                                                            \
+        !is_float_to_int_cast_v<T2, T1>,                                      \
+        "convert with saturating_cast first");                                \
+    return asd::convert<typename Simd<T2, N>::scalar_t>(x OP y.value);        \
+  }                                                                           \
+  template <typename T1, typename T2, int N>                                  \
+  Simd<T1, N> operator OP(Simd<T1, N> x, Simd<T2, N> y) {                     \
+    return asd::convert<typename Simd<T1, N>::scalar_t>(x.value OP y.value);  \
   }
 
 SIMD_DEFAULT_BINARY(+)
@@ -362,7 +371,13 @@ bool any(Simd<T, N> x) {
 }
 template <typename T, int N>
 T sum(Simd<T, N> x) {
-  return asd::reduce_add(x.value);
+  // A signed sum can overflow. Add in the unsigned type, which wraps.
+  if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
+    using U = std::make_unsigned_t<T>;
+    return static_cast<T>(asd::reduce_add(Simd<U, N>(x).value));
+  } else {
+    return asd::reduce_add(x.value);
+  }
 }
 template <typename T, int N>
 T max(Simd<T, N> x) {
@@ -375,10 +390,16 @@ T min(Simd<T, N> x) {
 
 template <typename T, int N>
 T prod(Simd<T, N> x) {
-  auto ptr = (T*)&x;
-  auto lhs = load<T, N / 2>(ptr);
-  auto rhs = load<T, N / 2>(ptr + N / 2);
-  return prod(lhs * rhs);
+  // As sum: multiply signed values in the unsigned type.
+  if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
+    using U = std::make_unsigned_t<T>;
+    return static_cast<T>(prod(Simd<U, N>(x)));
+  } else {
+    auto ptr = (T*)&x;
+    auto lhs = load<T, N / 2>(ptr);
+    auto rhs = load<T, N / 2>(ptr + N / 2);
+    return prod(lhs * rhs);
+  }
 }
 
 } // namespace mlx::core::simd
