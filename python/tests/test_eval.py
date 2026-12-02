@@ -230,8 +230,10 @@ class TestEval(mlx_tests.MLXTestCase):
     )
     def test_async_eval_error_in_synchronize(self):
         a = mx.linalg.inv(mx.array([[1.0, 2.0], [2.0, 4.0]]), stream=mx.cpu)
-        mx.async_eval(a)
+        # async_eval can raise too: a later enqueue on the main thread checks
+        # the stream's error, and the first task may have failed by then.
         with self.assertRaises(RuntimeError):
+            mx.async_eval(a)
             mx.synchronize(mx.cpu)
 
     @unittest.skipIf(not mx.metal.is_available(), "Metal is not available")
