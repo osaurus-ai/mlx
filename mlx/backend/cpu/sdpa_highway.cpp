@@ -204,6 +204,10 @@ void sdpa_single_head(
 
   constexpr int kMaxHeadDim = 256;
   constexpr int kMaxAcc = 64;
+  static_assert(
+      kMaxAcc * static_cast<int>(hn::MaxLanes(hn::ScalableTag<float>())) >=
+          kMaxHeadDim,
+      "the accumulators must hold a whole head");
   const int lanes = static_cast<int>(hn::Lanes(df));
   const int n_acc = std::min((head_dim + lanes - 1) / lanes, kMaxAcc);
   const float neg_inf = -std::numeric_limits<float>::infinity();
