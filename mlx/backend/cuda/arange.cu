@@ -1,5 +1,6 @@
 // Copyright © 2025 Apple Inc.
 
+#include "mlx/backend/common/arange.h"
 #include "mlx/backend/cuda/device.h"
 #include "mlx/backend/cuda/device/fp16_math.cuh"
 #include "mlx/backend/cuda/kernel_utils.cuh"
@@ -9,11 +10,27 @@
 #include <cooperative_groups.h>
 #include <nvtx3/nvtx3.hpp>
 
+#include <functional>
+#include <type_traits>
+
 namespace mlx::core {
 
 namespace cu {
 
 namespace cg = cooperative_groups;
+
+// start + i * step. For integer types i * step can overflow when every output
+// fits, so compute in the unsigned type, which wraps.
+template <typename T, typename IdxT>
+__device__ T arange_value(T start, IdxT i, T step) {
+  if constexpr (std::is_integral_v<T>) {
+    using U = std::make_unsigned_t<T>;
+    return static_cast<T>(
+        static_cast<U>(start) + static_cast<U>(i) * static_cast<U>(step));
+  } else {
+    return start + i * step;
+  }
+}
 
 template <typename T, typename IdxT, int N_WRITES>
 __global__ void arange(T* out, IdxT size, T start, T step) {
@@ -21,13 +38,13 @@ __global__ void arange(T* out, IdxT size, T start, T step) {
 
   if ((index + 1) * N_WRITES > size) {
     for (IdxT i = index * N_WRITES; i < size; ++i) {
-      out[i] = start + i * step;
+      out[i] = arange_value(start, i, step);
     }
   } else {
     AlignedVector<T, N_WRITES> out_vec;
 #pragma unroll
     for (int i = 0; i < N_WRITES; ++i) {
-      out_vec[i] = start + (index * N_WRITES + i) * step;
+      out_vec[i] = arange_value(start, index * N_WRITES + i, step);
     }
 
     store_vector<N_WRITES>(out, index, out_vec);
@@ -58,8 +75,11 @@ void Arange::eval_gpu(const std::vector<array>& inputs, array& out) {
           block_dims,
           gpu_ptr<OutType>(out),
           out.data_size(),
-          static_cast<CTYPE>(start_),
-          static_cast<CTYPE>(start_ + step_) - static_cast<CTYPE>(start_));
+          arange_cast<CTYPE>(start_),
+          arange_wrapping(
+              std::minus<>(),
+              arange_cast<CTYPE>(start_ + step_),
+              arange_cast<CTYPE>(start_)));
     });
   });
 }

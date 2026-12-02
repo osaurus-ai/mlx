@@ -1,10 +1,12 @@
 // Copyright © 2023-2024 Apple Inc.
 #include <algorithm>
 #include <cassert>
+#include <functional>
 #include <numeric>
 #include <sstream>
 #include <type_traits>
 
+#include "mlx/backend/common/arange.h"
 #include "mlx/backend/common/slicing.h"
 #include "mlx/backend/common/utils.h"
 #include "mlx/backend/gpu/copy.h"
@@ -22,7 +24,7 @@ namespace mlx::core {
 template <typename T>
 void arange_set_scalars(T start, T next, metal::CommandEncoder& enc) {
   enc.set_bytes(start, 0);
-  T step = next - start;
+  T step = arange_wrapping(std::minus<>(), next, start);
   enc.set_bytes(step, 1);
 }
 
@@ -49,7 +51,10 @@ void Arange::eval_gpu(const std::vector<array>& inputs, array& out) {
     } else if constexpr (
         std::is_integral_v<T> || std::is_same_v<T, float16_t> ||
         std::is_same_v<T, float> || std::is_same_v<T, bfloat16_t>) {
-      arange_set_scalars<T>(start_, start_ + step_, compute_encoder);
+      arange_set_scalars<T>(
+          arange_cast<T>(start_),
+          arange_cast<T>(start_ + step_),
+          compute_encoder);
     } else {
       throw std::runtime_error("[Arange::eval_gpu] Does not support type.");
     }

@@ -238,7 +238,8 @@ array arange(
     throw std::invalid_argument("[arange] Maximum size exceeded.");
   }
 
-  int size = std::max(static_cast<int>(real_size), 0);
+  // NaN (-inf / inf) and sizes below INT_MIN do not convert to int.
+  int size = real_size > 0 ? static_cast<int>(real_size) : 0;
   return array(
       {size},
       dtype,
