@@ -327,7 +327,7 @@ double max_finite(Dtype dtype) {
                           : std::numeric_limits<double>::max();
 }
 
-enum class Mode { eager, simd, copy, compiled };
+enum class Mode { eager, simd, copy, compiled, gpu, gpu_compiled };
 
 // The Simd constructors convert like astype. Float16 and bfloat16 are only
 // converted one value at a time.
@@ -365,6 +365,12 @@ std::vector<array> cast_to(const std::vector<array>& inputs) {
   return {astype(x, TypeToDtype<T>(), Device::cpu)};
 }
 
+template <typename T>
+std::vector<array> cast_to_on_gpu(const std::vector<array>& inputs) {
+  auto x = multiply(inputs[0], array(1, inputs[0].dtype()), Device::gpu);
+  return {astype(x, TypeToDtype<T>(), Device::gpu)};
+}
+
 // Check astype to T on the CPU for each float type that holds the inputs
 // exactly, with at least 40 values (more than the widest SIMD loop).
 template <typename T>
@@ -373,7 +379,11 @@ void check_float_to_int(const std::vector<CastRow<T>>& rows, Mode mode) {
   auto equal = [](const array& a, const array& b) {
     return array_equal(a, b).item<bool>();
   };
+  bool on_gpu = mode == Mode::gpu || mode == Mode::gpu_compiled;
   for (auto src : {float16, bfloat16, float32, float64}) {
+    if (on_gpu && src == float64) {
+      continue;
+    }
     INFO("from " << name_of(src) << " to " << name_of(dtype));
     std::vector<double> in;
     std::vector<T> out;
@@ -406,6 +416,28 @@ void check_float_to_int(const std::vector<CastRow<T>>& rows, Mode mode) {
     int n = (std::max<int>(in.size(), 40) + 19) / 20 * 20;
     auto [x, expected] = make(n);
 
+    if (mode == Mode::gpu) {
+      // Contiguous, strided (general copy) and broadcast (scalar copy)
+      CHECK(equal(astype(x, dtype, Device::gpu), expected));
+      CHECK(equal(
+          astype(slice(x, {0}, {n}, {2}), dtype, Device::gpu),
+          slice(expected, {0}, {n}, {2})));
+      bool scalars_ok = true;
+      for (size_t i = 0; i < in.size(); ++i) {
+        auto s = astype(array(in[i], float64), src, Device::cpu);
+        auto got = astype(broadcast_to(s, {3}), dtype, Device::gpu);
+        scalars_ok &= equal(got, broadcast_to(array(out[i], dtype), {3}));
+      }
+      CHECK(scalars_ok);
+      continue;
+    }
+    if (mode == Mode::gpu_compiled) {
+      auto f = compile(cast_to_on_gpu<T>);
+      CHECK(equal(f({x})[0], expected));
+      CHECK(equal(
+          f({slice(x, {0}, {n}, {2})})[0], slice(expected, {0}, {n}, {2})));
+      continue;
+    }
     if (mode == Mode::compiled) {
       auto f = compile(cast_to<T>);
       CHECK(equal(f({x})[0], expected));
@@ -676,6 +708,17 @@ TEST_CASE("test astype from float to integer saturates") {
   // The kernels of compile are built with a C++ compiler
   SUBCASE("compiled") {
     run(Mode::compiled);
+  }
+  // Metal converts in its copy kernels and in fused kernels
+  SUBCASE("gpu") {
+    if (metal::is_available()) {
+      run(Mode::gpu);
+    }
+  }
+  SUBCASE("gpu compiled") {
+    if (metal::is_available()) {
+      run(Mode::gpu_compiled);
+    }
   }
   // The CPU kernels of exp, sin and cos have lanes that do not fit in an
   // integer (NaN, inf, large values). UBSan reports them if the kernels
