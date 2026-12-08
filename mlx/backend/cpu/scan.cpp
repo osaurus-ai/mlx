@@ -17,17 +17,17 @@ template <typename T, typename U, typename Op>
 void contiguous_scan(
     const T* input,
     U* output,
-    int count,
-    int stride,
+    size_t count,
+    size_t stride,
     bool reverse,
     bool inclusive,
     const Op& op,
     U init) {
   if (!reverse) {
     if (inclusive) {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         *output = *input;
-        for (int j = 1; j < stride; j++) {
+        for (size_t j = 1; j < stride; j++) {
           input++;
           output++;
           *output = op(*(output - 1), *input);
@@ -36,9 +36,9 @@ void contiguous_scan(
         input++;
       }
     } else {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         *output = init;
-        for (int j = 1; j < stride; j++) {
+        for (size_t j = 1; j < stride; j++) {
           *(output + 1) = op(*output, *input);
           input++;
           output++;
@@ -49,11 +49,11 @@ void contiguous_scan(
     }
   } else {
     if (inclusive) {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         output += stride - 1;
         input += stride - 1;
         *output = *input;
-        for (int j = 1; j < stride; j++) {
+        for (size_t j = 1; j < stride; j++) {
           input--;
           output--;
           *output = op(*(output + 1), *input);
@@ -62,11 +62,11 @@ void contiguous_scan(
         input += stride;
       }
     } else {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         output += stride - 1;
         input += stride - 1;
         *output = init;
-        for (int j = 1; j < stride; j++) {
+        for (size_t j = 1; j < stride; j++) {
           *(output - 1) = op(*output, *input);
           input--;
           output--;
@@ -82,9 +82,9 @@ template <typename T, typename U, typename Op>
 void strided_scan(
     const T* input,
     U* output,
-    int count,
-    int size,
-    int stride,
+    size_t count,
+    size_t size,
+    size_t stride,
     bool reverse,
     bool inclusive,
     const Op& op,
@@ -92,12 +92,12 @@ void strided_scan(
   // TODO: Vectorize the following naive implementation
   if (!reverse) {
     if (inclusive) {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         std::copy(input, input + stride, output);
         output += stride;
         input += stride;
-        for (int j = 1; j < size; j++) {
-          for (int k = 0; k < stride; k++) {
+        for (size_t j = 1; j < size; j++) {
+          for (size_t k = 0; k < stride; k++) {
             *output = op(*(output - stride), *input);
             output++;
             input++;
@@ -105,12 +105,12 @@ void strided_scan(
         }
       }
     } else {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         std::fill(output, output + stride, init);
         output += stride;
         input += stride;
-        for (int j = 1; j < size; j++) {
-          for (int k = 0; k < stride; k++) {
+        for (size_t j = 1; j < size; j++) {
+          for (size_t k = 0; k < stride; k++) {
             *output = op(*(output - stride), *(input - stride));
             output++;
             input++;
@@ -120,12 +120,12 @@ void strided_scan(
     }
   } else {
     if (inclusive) {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         output += (size - 1) * stride;
         input += (size - 1) * stride;
         std::copy(input, input + stride, output);
-        for (int j = 1; j < size; j++) {
-          for (int k = 0; k < stride; k++) {
+        for (size_t j = 1; j < size; j++) {
+          for (size_t k = 0; k < stride; k++) {
             output--;
             input--;
             *output = op(*(output + stride), *input);
@@ -135,12 +135,12 @@ void strided_scan(
         input += size * stride;
       }
     } else {
-      for (int i = 0; i < count; i++) {
+      for (size_t i = 0; i < count; i++) {
         output += (size - 1) * stride;
         input += (size - 1) * stride;
         std::fill(output, output + stride, init);
-        for (int j = 1; j < size; j++) {
-          for (int k = 0; k < stride; k++) {
+        for (size_t j = 1; j < size; j++) {
+          for (size_t k = 0; k < stride; k++) {
             output--;
             input--;
             *output = op(*(output + stride), *(input + stride));
