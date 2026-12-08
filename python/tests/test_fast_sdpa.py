@@ -1932,6 +1932,30 @@ class TestFastSDPA(mlx_tests.MLXTestCase):
             )
             self.assertTrue(mx.allclose(out_bool, expected))
 
+    def test_sdpa_float64_cpu(self):
+        # float64 runs on the CPU only, through the fallback
+        with mx.stream(mx.cpu):
+            shapes = [(1, 4, 3, 32), (1, 4, 5, 32), (1, 4, 5, 32)]
+            q, k, v = (
+                mx.random.normal(s, key=mx.random.key(i)).astype(mx.float64)
+                for i, s in enumerate(shapes)
+            )
+            out = mx.fast.scaled_dot_product_attention(q, k, v, scale=0.25)
+            self.assertEqual(out.dtype, mx.float64)
+            ref = mlx_ref_attn(q, k, v, scale=0.25)
+            self.assertTrue(mx.allclose(out, ref, rtol=1e-12, atol=1e-12))
+
+            # All-masked rows give zeros, as in the other dtypes
+            expected = mx.zeros((1, 4, 3, 32), dtype=mx.float64)
+            mask = mx.full((1, 1, 3, 5), float("-inf"), dtype=mx.float64)
+            out = mx.fast.scaled_dot_product_attention(q, k, v, scale=0.25, mask=mask)
+            self.assertTrue(mx.array_equal(out, expected))
+            bool_mask = mx.zeros((1, 1, 3, 5), dtype=mx.bool_)
+            out = mx.fast.scaled_dot_product_attention(
+                q, k, v, scale=0.25, mask=bool_mask
+            )
+            self.assertTrue(mx.array_equal(out, expected))
+
 
 if __name__ == "__main__":
     mlx_tests.MLXTestRunner()

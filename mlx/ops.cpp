@@ -2116,8 +2116,11 @@ array nan_to_num(
     return a;
   }
 
-  auto type_to_max = [](const auto& dtype) -> float {
-    if (dtype == float32) {
+  // A double holds the max of every supported type, float64 included.
+  auto type_to_max = [](const auto& dtype) -> double {
+    if (dtype == float64) {
+      return numeric_limits<double>::max();
+    } else if (dtype == float32) {
       return numeric_limits<float>::max();
     } else if (dtype == bfloat16) {
       return numeric_limits<bfloat16_t>::max();
@@ -2130,8 +2133,8 @@ array nan_to_num(
     }
   };
 
-  float posinf = posinf_ ? *posinf_ : type_to_max(dtype);
-  float neginf = neginf_ ? *neginf_ : -type_to_max(dtype);
+  double posinf = posinf_ ? *posinf_ : type_to_max(dtype);
+  double neginf = neginf_ ? *neginf_ : -type_to_max(dtype);
 
   auto out = where(isnan(a, s), array(nan, dtype), a, s);
   out = where(isposinf(a, s), array(posinf, dtype), out, s);
