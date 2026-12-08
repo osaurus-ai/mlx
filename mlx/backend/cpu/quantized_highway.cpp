@@ -28,6 +28,13 @@ namespace {
 
 namespace hn = hwy::HWY_NAMESPACE;
 namespace hu = mlx::core::highway::HWY_NAMESPACE;
+
+// q_tmp holds 16 float lanes, the fp4 path for other widths holds 8. No SVE
+// until the kernels are vector-length agnostic.
+constexpr size_t kMaxFloatLanes = hn::MaxLanes(hn::ScalableTag<float>());
+static_assert(
+    kMaxFloatLanes <= 16 && (kMaxFloatLanes & (kMaxFloatLanes - 1)) == 0,
+    "a float vector must fit the per-lane buffers");
 using hu::load_typed_as_f32;
 
 // Highway's AVX3-family x86 targets use 512-bit vectors.
