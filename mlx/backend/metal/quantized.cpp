@@ -746,6 +746,10 @@ inline bool use_qmv_mma(
       return (env::enable_tf32() || x.dtype() != float32) && (N >= min_size) &&
           (K >= min_size) && (N % 32 == 0);
     } else { // non-nax
+      // qmv_mma has no block-scaled fp8 kernels; qmv_nax has them.
+      if (mode == QuantizationMode::Fp8) {
+        return false;
+      }
       if (d.get_architecture().back() == 'd') {
         return (N >= 4096) && (K >= 4096) && (N % 16 == 0);
       }
