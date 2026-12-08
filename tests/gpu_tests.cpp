@@ -830,9 +830,27 @@ TEST_CASE("test gated delta update on the gpu with a gate per channel") {
       CAPTURE(T);
       CAPTURE(g.ndim());
       auto gpu = fast::gated_delta_update(
-          q, k, v, g, beta, std::nullopt, std::nullopt, Device::gpu);
+          q,
+          k,
+          v,
+          g,
+          beta,
+          std::nullopt,
+          std::nullopt,
+          std::nullopt,
+          false,
+          Device::gpu);
       auto cpu = fast::gated_delta_update(
-          q, k, v, g, beta, std::nullopt, std::nullopt, Device::cpu);
+          q,
+          k,
+          v,
+          g,
+          beta,
+          std::nullopt,
+          std::nullopt,
+          std::nullopt,
+          false,
+          Device::cpu);
       CHECK(allclose(gpu[0], cpu[0], 1e-4, 1e-4).item<bool>());
       CHECK(allclose(gpu[1], cpu[1], 1e-4, 1e-4).item<bool>());
     }
