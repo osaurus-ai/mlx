@@ -66,7 +66,8 @@ __global__ void rbitsc(
   auto bits = threefry2x32_hash(
       key, uint2{index_y, drop_last ? 0 : index_y + grid_dims.y});
   size_t idx = size_t(index_y) << 2;
-  for (int i = 0; i < 4; ++i) {
+  // A row of 1 to 3 bytes is one partial word: write only its bytes.
+  for (int i = 0; i < 4 && idx + i < bytes_per_key; ++i) {
     out[idx + i] = bits.bytes[0][i];
   }
   if (!drop_last) {
@@ -112,7 +113,8 @@ __global__ void rbits(
   auto bits = threefry2x32_hash(
       key, uint2{index_y, drop_last ? 0 : index_y + grid_dims.y});
   size_t idx = size_t(index_y) << 2;
-  for (int i = 0; i < 4; ++i) {
+  // A row of 1 to 3 bytes is one partial word: write only its bytes.
+  for (int i = 0; i < 4 && idx + i < bytes_per_key; ++i) {
     out[idx + i] = bits.bytes[0][i];
   }
   if (!drop_last) {
