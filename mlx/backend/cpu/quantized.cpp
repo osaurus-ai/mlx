@@ -1423,7 +1423,8 @@ uint8_t to_fp8_e8m0(float x) {
   if (!std::isfinite(x)) {
     return 0xFF;
   }
-  if (x < 0.0f) {
+  // 0 and -0 have no finite log2. They get the smallest scale.
+  if (!(x > 0.0f)) {
     return 0x00;
   }
   float le = std::log2(x);
@@ -1586,7 +1587,9 @@ void quantize(
       for (int k = 0; k < el_per_int; ++k) {
         float w_el = w[w_idx + j * el_per_int + k];
         w_el = std::rint((w_el - bias) / scale);
-        w_el = std::min(std::max(w_el, 0.0f), n_bins);
+        // As min on the GPU: NaN gives n_bins.
+        w_el = w_el < n_bins ? w_el : n_bins;
+        w_el = w_el > 0.0f ? w_el : 0.0f;
         out_el |= static_cast<uint64_t>(w_el) << (k * bits);
       }
       if (power_of_2_bits) {
