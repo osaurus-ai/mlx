@@ -363,14 +363,9 @@ Simd<T, 1> floor_divide(Simd<T, 1> a_, Simd<T, 1> b_) {
   T a = a_.value;
   T b = b_.value;
   if constexpr (std::is_integral_v<T>) {
-    // Match DivMod at b == 0: divide returns 0 and remainder returns a, so
-    // signed negative a adjusts q by -1.
+    // Integer division by zero gives 0, as divide does.
     if (b == 0) {
-      if constexpr (is_signed_v<T>) {
-        return a < 0 ? T(-1) : T(0);
-      } else {
-        return T(0);
-      }
+      return T(0);
     }
     if constexpr (is_signed_v<T>) {
       if (a == std::numeric_limits<T>::min() && b == -1) {

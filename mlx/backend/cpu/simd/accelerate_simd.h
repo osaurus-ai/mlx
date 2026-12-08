@@ -276,8 +276,8 @@ Simd<T, N> floor_divide(Simd<T, N> a, Simd<T, N> b) {
       auto mask = !bad && (rem != Simd<T, N>(0)) &&
           ((a < Simd<T, N>(0)) != (b < Simd<T, N>(0)));
       q = select(mask, q - Simd<T, N>(1), q);
-      auto zero_q = select(a < Simd<T, N>(0), Simd<T, N>(-1), Simd<T, N>(0));
-      q = select(min_div, a, select(zero, zero_q, q));
+      // Integer division by zero gives 0, as divide does.
+      q = select(min_div, a, select(zero, Simd<T, N>(0), q));
       return q;
     } else {
       auto q = a / select(zero, Simd<T, N>(1), b);

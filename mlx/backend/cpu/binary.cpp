@@ -49,11 +49,11 @@ void DivMod::eval_cpu(
     auto integral_op = [](auto x, auto y) {
       using T = decltype(x);
       // As floor_divide: divide's quotient, less 1 when the remainder is not
-      // 0 and x and y have different signs.
+      // 0 and x and y have different signs. A zero divisor gives 0 and x.
       T q = detail::Divide{}(x, y);
       T r = detail::Remainder{}(x, y);
       if constexpr (std::is_signed_v<T>) {
-        if (r != 0 && (x < 0) != (y < 0)) {
+        if (y != 0 && r != 0 && (x < 0) != (y < 0)) {
           q -= 1;
         }
       }

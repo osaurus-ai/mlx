@@ -5059,7 +5059,7 @@ TEST_CASE("test integer division of the minimum by -1") {
     auto b = array(
         {T(-1), T(2), T(0), T(-2), T(-2), T(1), T(3), T(3), T(-1), T(0), T(0)});
     auto q =
-        array({lo, T(-4), T(0), T(-4), T(3), lo, T(1), T(-2), lo, T(-1), T(0)});
+        array({lo, T(-4), T(0), T(-4), T(3), lo, T(1), T(-2), lo, T(0), T(0)});
     auto r = array(
         {T(0), T(1), T(7), T(-1), T(-1), T(0), T(2), T(1), T(0), T(-7), T(0)});
     auto dtype = a.dtype();
@@ -5087,10 +5087,11 @@ bool division_equal(const array& p, const array& q, StreamOrDevice s = {}) {
 }
 
 // One row is a, b, floor_divide(a, b) and remainder(a, b). A zero divisor
-// keeps the guards of the CPU ops: floor_divide(a, 0) is -1 for a negative a
-// and 0 otherwise, remainder(a, 0) is a. MIN // -1 wraps around to MIN, and
-// MIN % -1 is 0. The expected values are exact: the floor quotient and the
-// floor modulus, reduced modulo 2^N.
+// keeps the guards of the CPU ops: floor_divide(a, 0) is 0 and remainder(a, 0)
+// is a, as in "Integer division by zero gives quotient 0 and remainder a"
+// above. MIN // -1 wraps around to MIN, and MIN % -1 is 0. The expected
+// values are exact: the floor quotient and the floor modulus, reduced modulo
+// 2^N.
 template <typename T>
 struct DivRow {
   T a, b, q, r;
@@ -5215,19 +5216,19 @@ std::vector<DivRow<int8_t>> rows_int8() {
   const int8_t cmin = std::numeric_limits<int8_t>::min();
   return {
       {cmin, -1, cmin, 0},
-      {cmin, 0, -1, cmin},
+      {cmin, 0, 0, cmin},
       {cmin, 2, -64, 0},
       {cmin, -3, 42, -2},
       {cmin + 1, -1, cmax, 0},
-      {cmin + 1, 0, -1, cmin + 1},
+      {cmin + 1, 0, 0, cmin + 1},
       {cmin + 1, 2, -64, 1},
       {cmin + 1, -3, 42, -1},
       {-7, -1, 7, 0},
-      {-7, 0, -1, -7},
+      {-7, 0, 0, -7},
       {-7, 2, -4, 1},
       {-7, -3, 2, -1},
       {-1, -1, 1, 0},
-      {-1, 0, -1, -1},
+      {-1, 0, 0, -1},
       {-1, 2, -1, 1},
       {-1, -3, 0, -1},
       {0, -1, 0, 0},
@@ -5254,19 +5255,19 @@ std::vector<DivRow<int16_t>> rows_int16() {
   const int16_t smin = std::numeric_limits<int16_t>::min();
   return {
       {smin, -1, smin, 0},
-      {smin, 0, -1, smin},
+      {smin, 0, 0, smin},
       {smin, 2, -16384, 0},
       {smin, -3, 10922, -2},
       {smin + 1, -1, smax, 0},
-      {smin + 1, 0, -1, smin + 1},
+      {smin + 1, 0, 0, smin + 1},
       {smin + 1, 2, -16384, 1},
       {smin + 1, -3, 10922, -1},
       {-7, -1, 7, 0},
-      {-7, 0, -1, -7},
+      {-7, 0, 0, -7},
       {-7, 2, -4, 1},
       {-7, -3, 2, -1},
       {-1, -1, 1, 0},
-      {-1, 0, -1, -1},
+      {-1, 0, 0, -1},
       {-1, 2, -1, 1},
       {-1, -3, 0, -1},
       {0, -1, 0, 0},
@@ -5293,19 +5294,19 @@ std::vector<DivRow<int32_t>> rows_int32() {
   const int32_t imin = std::numeric_limits<int32_t>::min();
   return {
       {imin, -1, imin, 0},
-      {imin, 0, -1, imin},
+      {imin, 0, 0, imin},
       {imin, 2, -1073741824, 0},
       {imin, -3, 715827882, -2},
       {imin + 1, -1, imax, 0},
-      {imin + 1, 0, -1, imin + 1},
+      {imin + 1, 0, 0, imin + 1},
       {imin + 1, 2, -1073741824, 1},
       {imin + 1, -3, 715827882, -1},
       {-7, -1, 7, 0},
-      {-7, 0, -1, -7},
+      {-7, 0, 0, -7},
       {-7, 2, -4, 1},
       {-7, -3, 2, -1},
       {-1, -1, 1, 0},
-      {-1, 0, -1, -1},
+      {-1, 0, 0, -1},
       {-1, 2, -1, 1},
       {-1, -3, 0, -1},
       {0, -1, 0, 0},
@@ -5332,19 +5333,19 @@ std::vector<DivRow<int64_t>> rows_int64() {
   const int64_t lmin = std::numeric_limits<int64_t>::min();
   return {
       {lmin, -1, lmin, 0},
-      {lmin, 0, -1, lmin},
+      {lmin, 0, 0, lmin},
       {lmin, 2, -4611686018427387904, 0},
       {lmin, -3, 3074457345618258602, -2},
       {lmin + 1, -1, lmax, 0},
-      {lmin + 1, 0, -1, lmin + 1},
+      {lmin + 1, 0, 0, lmin + 1},
       {lmin + 1, 2, -4611686018427387904, 1},
       {lmin + 1, -3, 3074457345618258602, -1},
       {-7, -1, 7, 0},
-      {-7, 0, -1, -7},
+      {-7, 0, 0, -7},
       {-7, 2, -4, 1},
       {-7, -3, 2, -1},
       {-1, -1, 1, 0},
-      {-1, 0, -1, -1},
+      {-1, 0, 0, -1},
       {-1, 2, -1, 1},
       {-1, -3, 0, -1},
       {0, -1, 0, 0},
