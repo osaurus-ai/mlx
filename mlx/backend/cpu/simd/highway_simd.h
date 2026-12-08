@@ -8,6 +8,7 @@
 #include "hwy/highway.h"
 
 #include <cstring>
+#include <functional>
 
 HWY_BEFORE_NAMESPACE();
 namespace mlx::core::simd {
@@ -987,7 +988,8 @@ inline T prod(Simd<T, N> x) {
   x.store(tmp);
   T result = 1;
   for (int i = 0; i < N; ++i) {
-    result = static_cast<T>(result * tmp[i]);
+    // A signed product can overflow: multiply in the unsigned type.
+    result = static_cast<T>(wrapping(std::multiplies<>(), result, tmp[i]));
   }
   return result;
 }

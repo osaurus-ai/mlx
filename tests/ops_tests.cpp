@@ -2962,6 +2962,17 @@ TEST_CASE("test sum and prod of integers wrap around in every reduction") {
   w[0] = lmax;
   w[4] = 1;
   CHECK(equal_to<int64_t>(sum(array(w.begin(), {5}, int64)), {lmin}, {}));
+
+  // Lanes of one SIMD vector whose sum or product overflows: simd::sum and
+  // simd::prod must wrap too.
+  std::vector<int64_t> u(8, 0);
+  u[0] = lmax;
+  u[1] = 1;
+  CHECK(equal_to<int64_t>(sum(array(u.begin(), {8}, int64)), {lmin}, {}));
+  std::vector<int32_t> q(16, 1);
+  q[0] = imax;
+  q[1] = 3;
+  CHECK(equal_to<int32_t>(prod(array(q.begin(), {16}, int32)), {imax - 2}, {}));
 }
 
 TEST_CASE("test broadcast") {
