@@ -4766,6 +4766,61 @@ TEST_CASE("test quantize dequantize") {
   }
 }
 
+TEST_CASE("test affine dequantize to a 16-bit type rounds once") {
+  // A weight is scale * code + bias. With 16-bit scales and biases the product
+  // must not be rounded before the bias is added: each device gives the float32
+  // result rounded once, and so every device gives the same weights. float32
+  // holds the product exactly (a code has 8 bits, a scale at most 11).
+  auto cpu = Device::cpu;
+  for (auto dtype : {bfloat16, float16}) {
+    for (int bits : {2, 3, 4, 5, 6, 8}) {
+      for (int gs : {32, 64, 128}) {
+        CAPTURE(dtype);
+        CAPTURE(bits);
+        CAPTURE(gs);
+        auto w = astype(
+            random::normal(
+                {16, 256}, float32, 0.0f, 0.05f, random::key(bits * gs), cpu),
+            dtype,
+            cpu);
+        auto q = quantize(w, gs, bits, "affine", std::nullopt, cpu);
+        auto once = astype(
+            dequantize(
+                q[0],
+                astype(q[1], float32, cpu),
+                astype(q[2], float32, cpu),
+                gs,
+                bits,
+                "affine",
+                std::nullopt,
+                float32,
+                cpu),
+            dtype,
+            cpu);
+        for (auto device : {Device::cpu, Device::gpu}) {
+          if (!is_available(device)) {
+            continue;
+          }
+          std::string on = device == Device::gpu ? "gpu" : "cpu";
+          CAPTURE(on);
+          auto got = dequantize(
+              q[0],
+              q[1],
+              q[2],
+              gs,
+              bits,
+              "affine",
+              std::nullopt,
+              std::nullopt,
+              device);
+          CHECK_EQ(got.dtype(), dtype);
+          CHECK(array_equal(got, once, cpu).item<bool>());
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("test affine quantized matmul accumulates in float32 on the cpu") {
   // As ml-explore/mlx#4803's test: x repeats [1, eps, -1, 0] and each block of
   // four weights along K is equal, so each block adds eps * w. A sum in the

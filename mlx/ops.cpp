@@ -5647,12 +5647,18 @@ array affine_dequantize(
           left_shift(w, shifts, s), /* axis= */ -1, /* keepdims= */ false, s);
     }
 
-    // Dequantize
+    // Dequantize. A 16-bit type would round the product before the bias is
+    // added. float32 holds the product exactly (a code has 8 bits, a scale at
+    // most 11), so compute there and round once, as the Metal kernel does.
     wshape.push_back(group_size);
     w = reshape(w, wshape, s);
-    w = multiply(w, expand_dims(scales, -1, s), s);
-    w = add(w, expand_dims(biases, -1, s), s);
-    w = reshape(w, sshape, s);
+    auto out_type = scales.dtype();
+    bool narrow = out_type == float16 || out_type == bfloat16;
+    auto scales_f = narrow ? astype(scales, float32, s) : scales;
+    auto biases_f = narrow ? astype(biases, float32, s) : biases;
+    w = multiply(w, expand_dims(scales_f, -1, s), s);
+    w = add(w, expand_dims(biases_f, -1, s), s);
+    w = astype(reshape(w, sshape, s), out_type, s);
 
     return {w};
   };
