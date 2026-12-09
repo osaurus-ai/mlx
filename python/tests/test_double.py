@@ -178,8 +178,13 @@ class TestDouble(mlx_tests.MLXTestCase):
             return
         y = a @ b
         y_double = a_double @ b_double
+        # y is summed in float32, so an entry that cancels to near zero keeps an
+        # error of about 8 * 2**-24 * (|a| @ |b|), up to a few 1e-6: an absolute
+        # tolerance, not the default 1e-8.
         self.assertTrue(
-            mx.allclose(y, y_double.astype(mx.float32, mx.cpu), equal_nan=True)
+            mx.allclose(
+                y, y_double.astype(mx.float32, mx.cpu), atol=1e-5, equal_nan=True
+            )
         )
 
     def test_type_promotion(self):
