@@ -27,7 +27,7 @@ constexpr int sum_block = 4096;
 #endif // MLX_USE_HIGHWAY_KERNELS
 template <typename T, typename AccT>
 #if defined(MLX_USE_HIGHWAY_KERNELS)
-void softmax_row(const T* in_ptr, T* out_ptr, int M) {
+void softmax_row(const T* in_ptr, T* out_ptr, int M, bool zero_if_all_neg_inf) {
   constexpr bool same_t = std::is_same_v<T, AccT>;
   constexpr int N = std::min(max_size<AccT>, max_size<T>);
 
@@ -36,7 +36,7 @@ void softmax_row(const T* in_ptr, T* out_ptr, int M) {
 
   // Find the maximum
   current_in_ptr = in_ptr;
-  Simd<AccT, N> vmaximum(-numeric_limits<AccT>::infinity());
+  Simd<AccT, N> vmaximum(numeric_limits<AccT>::lowest());
   size_t s = M;
   while (s >= N) {
     Simd<AccT, N> vals = load<T, N>(current_in_ptr);
@@ -86,7 +86,10 @@ void softmax_row(const T* in_ptr, T* out_ptr, int M) {
     block = std::min<size_t>(s, sum_block);
     normalizer += block_normalizer(block);
   }
-  normalizer = 1 / normalizer;
+  // The normalizer is 0 only if all the inputs are -inf
+  if (normalizer != 0 || !zero_if_all_neg_inf) {
+    normalizer = 1 / normalizer;
+  }
 
   // Normalize
   current_out_ptr = out_ptr;
@@ -296,7 +299,7 @@ void softmax(
       });
     });
   } else {
-    encoder.dispatch([in_ptr, out_ptr, M, L]() mutable {
+    encoder.dispatch([in_ptr, out_ptr, M, L, zero_if_all_neg_inf]() mutable {
       for (int i = 0; i < L; i++, in_ptr += M, out_ptr += M) {
         softmax_row<T, AccT>(in_ptr, out_ptr, M, zero_if_all_neg_inf);
       }
