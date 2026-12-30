@@ -104,7 +104,9 @@ struct Sign {
 #if defined(MLX_USE_HIGHWAY_KERNELS)
       auto m = Simd<T, N>{-1};
 #endif // MLX_USE_HIGHWAY_KERNELS
-      return simd::select(x < z, m, simd::select(x > z, o, z));
+      // NaN is neither less than, greater than, nor equal to zero
+      return simd::select(
+          x < z, m, simd::select(x > z, o, simd::select(x == z, z, x)));
     }
   }
   SINGLE()

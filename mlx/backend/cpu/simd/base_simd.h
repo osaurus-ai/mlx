@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cstring>
 #include <complex>
+#include <cstring>
 #include <functional>
 #include <limits>
 
@@ -153,6 +154,20 @@ Simd<T, 1> recip(Simd<T, 1> in) {
 
 template <typename T>
 Simd<bool, 1> signbit(Simd<T, 1> in) {
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 13
+  // GCC 11 and 12 crash when they vectorize std::signbit on x86. Read the
+  // sign from the bits.
+  if constexpr (std::is_same_v<T, double>) {
+    uint64_t bits;
+    std::memcpy(&bits, &in.value, sizeof(bits));
+    return (bits >> 63) != 0;
+  } else {
+    auto x = static_cast<float>(in.value);
+    uint32_t bits;
+    std::memcpy(&bits, &x, sizeof(bits));
+    return (bits >> 31) != 0;
+  }
+#else
   if constexpr (std::is_same_v<T, float16_t> || std::is_same_v<T, bfloat16_t>) {
     uint16_t bits;
     std::memcpy(&bits, &in.value, sizeof(bits));
@@ -160,6 +175,7 @@ Simd<bool, 1> signbit(Simd<T, 1> in) {
   } else {
     return std::signbit(in.value);
   }
+#endif
 }
 
 #define DEFAULT_UNARY(name, op)    \
@@ -178,7 +194,6 @@ DEFAULT_UNARY(atanh, std::atanh)
 DEFAULT_UNARY(ceil, std::ceil)
 DEFAULT_UNARY(conj, std::conj)
 DEFAULT_UNARY(cosh, std::cosh)
-DEFAULT_UNARY(expm1, std::expm1)
 DEFAULT_UNARY(floor, std::floor)
 DEFAULT_UNARY(log, std::log)
 DEFAULT_UNARY(log10, std::log10)
@@ -186,6 +201,32 @@ DEFAULT_UNARY(sinh, std::sinh)
 DEFAULT_UNARY(sqrt, std::sqrt)
 DEFAULT_UNARY(tan, std::tan)
 DEFAULT_UNARY(tanh, std::tanh)
+
+template <typename T>
+Simd<T, 1> abs(Simd<T, 1> in) {
+  if constexpr (std::is_unsigned_v<T>) {
+    return in;
+  } else {
+    return std::abs(in.value);
+  }
+}
+
+template <typename T>
+Simd<T, 1> expm1(Simd<T, 1> in) {
+  if constexpr (is_complex<T>) {
+    auto x = in.value.real();
+    auto y = in.value.imag();
+    using R = decltype(x);
+    if (y == 0) { // adding zero turns -0 into +0
+      return Simd<T, 1>{T{std::expm1(x) + R(0), y}};
+    }
+    auto s = std::sin(y / 2);
+    return Simd<T, 1>{
+        T{std::expm1(x) * std::cos(y) - 2 * s * s, std::exp(x) * std::sin(y)}};
+  } else {
+    return Simd<T, 1>{std::expm1(in.value)};
+  }
+}
 
 template <typename T>
 Simd<T, 1> log1p(Simd<T, 1> in) {
@@ -486,6 +527,15 @@ Simd<T, 1> pow(Simd<T, 1> a, Simd<T, 1> b) {
 template <typename T>
 Simd<T, 1> atan2(Simd<T, 1> a, Simd<T, 1> b) {
   return std::atan2(a.value, b.value);
+}
+
+template <typename T>
+Simd<T, 1> hypot(Simd<T, 1> a, Simd<T, 1> b) {
+  if constexpr (std::is_same_v<T, double>) {
+    return std::hypot(a.value, b.value);
+  } else {
+    return std::hypot(static_cast<float>(a.value), static_cast<float>(b.value));
+  }
 }
 
 #define DEFAULT_COMPARISONS(OP)                             \

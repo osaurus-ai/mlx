@@ -337,7 +337,7 @@ array eval_impl(std::vector<array> outputs, bool async) {
       }
 
       if (arr.primitive().device() == Device::gpu) {
-        gpu::eval(arr);
+        gpu::eval(arr, needs_fence.contains(arr.id()));
       } else {
         cpu::eval(arr);
       }
@@ -363,27 +363,35 @@ array eval_impl(std::vector<array> outputs, bool async) {
             }
           };
 
-      arr.set_status(array::Status::evaluated);
       // TODO Maybe always want the fence coherent kernel in the same cbuf
       // as the other kernels?
       maybe_update_fence(arr);
       for (auto& sib : arr.siblings()) {
-        sib.set_status(array::Status::evaluated);
         maybe_update_fence(sib);
       }
       if (!arr.is_tracer()) {
         arr.detach();
       }
     }
+
+    // Signal the event in its stream
+    for (auto& s : open_streams) {
+      if (auto e = events.find(s.index); e != events.end()) {
+        e->second.signal(s);
+      }
+      if (s.device == Device::gpu) {
+        gpu::finalize(s);
+      }
+    }
   } catch (...) {
     // A primitive threw from inside its eval (e.g. argument validation in
-    // eval_gpu, or a JIT compile failure). Arrays evaluated earlier in this
-    // tape are already marked evaluated, but their kernels sit in pending
-    // command buffers that only the epilogue below would commit, and events
-    // attached during this eval would never be signaled. Left that way, a
-    // later read of an affected array returns an unwritten buffer or blocks
-    // forever. Signal the events and flush the touched streams, then let the
-    // exception propagate.
+    // eval_gpu, or a JIT compile failure), or signaling or finalizing a stream
+    // failed. Arrays evaluated earlier in this tape are already marked
+    // evaluated, but their kernels sit in pending command buffers that only
+    // the finalize step would commit, and events attached during this eval
+    // would never be signaled. Left that way, a later read of an affected
+    // array returns an unwritten buffer or blocks forever. Signal the events
+    // and flush the touched streams, then let the exception propagate.
     for (auto& [idx, e] : events) {
       try {
         auto es = e.stream();
@@ -409,16 +417,6 @@ array eval_impl(std::vector<array> outputs, bool async) {
       }
     }
     throw;
-  }
-
-  // Signal the event in its stream
-  for (auto& s : open_streams) {
-    if (auto e = events.find(s.index); e != events.end()) {
-      e->second.signal(s);
-    }
-    if (s.device == Device::gpu) {
-      gpu::finalize(s);
-    }
   }
 
   return synchronizer;
@@ -569,7 +567,11 @@ std::pair<std::vector<array>, std::vector<array>> vjp(
     auto& o = outputs[out_idx];
     auto s = o.has_primitive() ? o.primitive().stream()
                                : default_stream(default_device());
-    cotan_map.insert({o.id(), astype(cotans[cotan_idx], o.dtype(), s)});
+    auto cotan = astype(cotans[cotan_idx], o.dtype(), s);
+    auto [it, inserted] = cotan_map.try_emplace(o.id(), cotan);
+    if (!inserted) {
+      it->second = add(it->second, cotan, s);
+    }
   }
   for (auto it = tape.rbegin(); it != tape.rend(); ++it) {
     auto& a = *it;

@@ -24,15 +24,16 @@ void Softmax::eval_gpu(const std::vector<array>& inputs, array& out) {
   }
   auto& s = stream();
   auto& d = metal::device(s.device);
+  auto& compute_encoder = metal::get_command_encoder(s);
 
   // Make sure that the last dimension is contiguous
-  auto set_output = [&s, &out](const array& x) {
+  auto set_output = [&s, &out, &compute_encoder](const array& x) {
     if (x.flags().contiguous && x.strides()[x.ndim() - 1] == 1) {
       if (x.is_donatable()) {
         out.copy_shared_buffer(x);
       } else {
         out.set_data(
-            allocator::malloc(x.data_size() * x.itemsize()),
+            compute_encoder.malloc(x.data_size() * x.itemsize()),
             x.data_size(),
             x.strides(),
             x.flags());
@@ -62,7 +63,6 @@ void Softmax::eval_gpu(const std::vector<array>& inputs, array& out) {
   kernel_name += type_to_name(out);
 
   auto kernel = get_softmax_kernel(d, kernel_name, precise_, out);
-  auto& compute_encoder = metal::get_command_encoder(s);
   {
     size_t threadgroup_size;
     if (axis_size <= looped_limit) {
@@ -76,6 +76,7 @@ void Softmax::eval_gpu(const std::vector<array>& inputs, array& out) {
 
     compute_encoder.set_compute_pipeline_state(kernel);
     compute_encoder.set_bytes(axis_size, 2);
+    compute_encoder.set_bytes(zero_if_all_neg_inf_, 3);
     const int64_t row_bytes = int64_t(axis_size) * out.itemsize();
     dispatch_threadgroups_in_slices(
         compute_encoder, n_rows, threadgroup_size, [&](int64_t row) {

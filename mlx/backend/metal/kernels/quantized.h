@@ -119,105 +119,6 @@ inline U load_vector(const device T* x, thread U* x_thread) {
   return sum;
 }
 
-template <typename T, typename U, int values_per_thread, int bits>
-inline U load_vector_safe(const device T* x, thread U* x_thread, int N) {
-  static_assert(
-      bits == 1 || bits == 2 || bits == 3 || bits == 4 || bits == 5 ||
-          bits == 6 || bits == 8,
-      "Template undefined for bits not in {1, 2, 3, 4, 5, 6, 8}");
-
-  U sum = 0;
-
-  if (bits == 1) {
-    for (int i = 0; i < N; i += 8) {
-      sum += x[i] + x[i + 1] + x[i + 2] + x[i + 3] + x[i + 4] + x[i + 5] +
-          x[i + 6] + x[i + 7];
-      x_thread[i] = x[i];
-      x_thread[i + 1] = x[i + 1];
-      x_thread[i + 2] = x[i + 2];
-      x_thread[i + 3] = x[i + 3];
-      x_thread[i + 4] = x[i + 4];
-      x_thread[i + 5] = x[i + 5];
-      x_thread[i + 6] = x[i + 6];
-      x_thread[i + 7] = x[i + 7];
-    }
-  }
-
-  else if (bits == 2) {
-    for (int i = 0; i < N; i += 4) {
-      sum += U(x[i]) + U(x[i + 1]) + U(x[i + 2]) + U(x[i + 3]);
-      x_thread[i] = x[i];
-      x_thread[i + 1] = x[i + 1] / 4.0f;
-      x_thread[i + 2] = x[i + 2] / 16.0f;
-      x_thread[i + 3] = x[i + 3] / 64.0f;
-    }
-  }
-
-  else if (bits == 3) {
-    for (int i = 0; i < N; i += 8) {
-      sum += U(x[i]) + U(x[i + 1]) + U(x[i + 2]) + U(x[i + 3]) + U(x[i + 4]) +
-          U(x[i + 5]) + U(x[i + 6]) + U(x[i + 7]);
-
-      x_thread[i] = x[i];
-      x_thread[i + 1] = x[i + 1] / 8.0f;
-      x_thread[i + 2] = x[i + 2] / 64.0f;
-      x_thread[i + 3] = x[i + 3] / 2.0f;
-      x_thread[i + 4] = x[i + 4] / 16.0f;
-      x_thread[i + 5] = x[i + 5] / 128.0f;
-      x_thread[i + 6] = x[i + 6] / 4.0f;
-      x_thread[i + 7] = x[i + 7] / 32.0f;
-    }
-  }
-
-  else if (bits == 4) {
-    for (int i = 0; i < N; i += 4) {
-      sum += U(x[i]) + U(x[i + 1]) + U(x[i + 2]) + U(x[i + 3]);
-      x_thread[i] = x[i];
-      x_thread[i + 1] = x[i + 1] / 16.0f;
-      x_thread[i + 2] = x[i + 2] / 256.0f;
-      x_thread[i + 3] = x[i + 3] / 4096.0f;
-    }
-  }
-
-  else if (bits == 5) {
-    for (int i = 0; i < N; i += 8) {
-      sum += U(x[i]) + U(x[i + 1]) + U(x[i + 2]) + U(x[i + 3]) + U(x[i + 4]) +
-          U(x[i + 5]) + U(x[i + 6]) + U(x[i + 7]);
-      x_thread[i] = x[i];
-      x_thread[i + 1] = x[i + 1] / 32.0f;
-      x_thread[i + 2] = x[i + 2] / 4.0f;
-      x_thread[i + 3] = x[i + 3] / 128.0f;
-      x_thread[i + 4] = x[i + 4] / 16.0f;
-      x_thread[i + 5] = x[i + 5] / 2.0f;
-      x_thread[i + 6] = x[i + 6] / 64.0f;
-      x_thread[i + 7] = x[i + 7] / 8.0f;
-    }
-  }
-
-  else if (bits == 6) {
-    for (int i = 0; i < N; i += 4) {
-      sum += U(x[i]) + U(x[i + 1]) + U(x[i + 2]) + U(x[i + 3]);
-      x_thread[i] = x[i];
-      x_thread[i + 1] = x[i + 1] / 64.0f;
-      x_thread[i + 2] = x[i + 2] / 16.0f;
-      x_thread[i + 3] = x[i + 3] / 4.0f;
-    }
-  }
-
-  else if (bits == 8) {
-    for (int i = 0; i < N; i++) {
-      sum += x[i];
-      x_thread[i] = x[i];
-    }
-  }
-
-  for (int i = N; i < values_per_thread; i++) {
-    x_thread[i] = 0;
-  }
-
-  return sum;
-}
-
 template <typename U, int values_per_thread, int bits>
 inline U qdot(
     const device uint8_t* w,
@@ -326,122 +227,6 @@ inline U qdot(
 
   else if (bits == 8) {
     for (int i = 0; i < values_per_thread; i++) {
-      accum += x_thread[i] * w[i];
-    }
-  }
-
-  return scale * accum + sum * bias;
-}
-
-template <typename U, int values_per_thread, int bits>
-inline U qdot_safe(
-    const device uint8_t* w,
-    const thread U* x_thread,
-    U scale,
-    U bias,
-    U sum,
-    int N) {
-  static_assert(
-      bits == 1 || bits == 2 || bits == 3 || bits == 4 || bits == 5 ||
-          bits == 6 || bits == 8,
-      "Template undefined for bits not in {1, 2, 3, 4, 5, 6, 8}");
-
-  U accum = 0;
-
-  if (bits == 1) {
-    for (int i = 0; i < (N / 8); i++) {
-      uint8_t wb = w[i];
-      accum += select(U(0), x_thread[8 * i], bool(wb & 0x01));
-      accum += select(U(0), x_thread[8 * i + 1], bool(wb & 0x02));
-      accum += select(U(0), x_thread[8 * i + 2], bool(wb & 0x04));
-      accum += select(U(0), x_thread[8 * i + 3], bool(wb & 0x08));
-      accum += select(U(0), x_thread[8 * i + 4], bool(wb & 0x10));
-      accum += select(U(0), x_thread[8 * i + 5], bool(wb & 0x20));
-      accum += select(U(0), x_thread[8 * i + 6], bool(wb & 0x40));
-      accum += select(U(0), x_thread[8 * i + 7], bool(wb & 0x80));
-    }
-  }
-
-  else if (bits == 2) {
-    for (int i = 0; i < (N / 4); i++) {
-      accum +=
-          (x_thread[4 * i] * (w[i] & 0x03) +
-           x_thread[4 * i + 1] * (w[i] & 0x0c) +
-           x_thread[4 * i + 2] * (w[i] & 0x30) +
-           x_thread[4 * i + 3] * (w[i] & 0xc0));
-    }
-  }
-
-  else if (bits == 3) {
-    for (int i = 0; i < (N / 8); i++) {
-      x_thread += 8 * i;
-      w += 3 * i;
-
-      accum += (w[0] & 0x07) * x_thread[0];
-      accum += (w[0] & 0x38) * x_thread[1];
-      accum += (w[0] & 0xc0) * x_thread[2];
-      accum += (w[1] & 0x01) * (x_thread[2] * 256.0f);
-
-      accum += (w[1] & 0x0e) * x_thread[3];
-      accum += (w[1] & 0x70) * x_thread[4];
-      accum += (w[1] & 0x80) * x_thread[5];
-      accum += (w[2] & 0x03) * (x_thread[5] * 256.0f);
-
-      accum += (w[2] & 0x1c) * x_thread[6];
-      accum += (w[2] & 0xe0) * x_thread[7];
-    }
-  }
-
-  else if (bits == 4) {
-    const device uint16_t* ws = (const device uint16_t*)w;
-    for (int i = 0; i < (N / 4); i++) {
-      accum +=
-          (x_thread[4 * i] * (ws[i] & 0x000f) +
-           x_thread[4 * i + 1] * (ws[i] & 0x00f0) +
-           x_thread[4 * i + 2] * (ws[i] & 0x0f00) +
-           x_thread[4 * i + 3] * (ws[i] & 0xf000));
-    }
-  }
-
-  else if (bits == 5) {
-    for (int i = 0; i < (N / 8); i++) {
-      x_thread += 8 * i;
-      w += 5 * i;
-
-      accum += (w[0] & 0x1f) * x_thread[0];
-      accum += (w[0] & 0xe0) * x_thread[1];
-      accum += (w[1] & 0x3) * (x_thread[1] * 256.0f);
-      accum += (w[1] & 0x7c) * x_thread[2];
-      accum += (w[1] & 0x80) * x_thread[3];
-      accum += (w[2] & 0xf) * (x_thread[3] * 256.0f);
-      accum += (w[2] & 0xf0) * x_thread[4];
-      accum += (w[3] & 0x1) * (x_thread[4] * 256.0f);
-      accum += (w[3] & 0x3e) * x_thread[5];
-      accum += (w[3] & 0xc0) * x_thread[6];
-      accum += (w[4] & 0x7) * (x_thread[6] * 256.0f);
-      accum += (w[4] & 0xf8) * x_thread[7];
-    }
-  }
-
-  else if (bits == 6) {
-    for (int i = 0; i < (N / 4); i++) {
-      x_thread += 4 * i;
-      w += 3 * i;
-
-      accum += (w[0] & 0x3f) * x_thread[0];
-
-      accum += (w[0] & 0xc0) * x_thread[1];
-      accum += (w[1] & 0x0f) * (x_thread[1] * 256.0f);
-
-      accum += (w[1] & 0xf0) * x_thread[2];
-      accum += (w[2] & 0x03) * (x_thread[2] * 256.0f);
-
-      accum += (w[2] & 0xfc) * x_thread[3];
-    }
-  }
-
-  else if (bits == 8) {
-    for (int i = 0; i < N; i++) {
       accum += x_thread[i] * w[i];
     }
   }
@@ -847,13 +632,13 @@ METAL_FUNC void qmv_quad_impl(
   }
 }
 
-template <typename T, int group_size, int bits, bool partial_rows = false, typename S = T, typename O = T>
+template <typename T, int group_size, int bits, bool partial_rows = false>
 METAL_FUNC void qmv_fast_impl(
     const device uint32_t* w,
-    const device S* scales,
-    const device S* biases,
+    const device T* scales,
+    const device T* biases,
     const device T* x,
-    device O* y,
+    device T* y,
     const constant int& in_vec_size,
     const constant int& out_vec_size,
     uint3 tid [[threadgroup_position_in_grid]],
@@ -903,34 +688,7 @@ METAL_FUNC void qmv_fast_impl(
   const int aligned_end = (in_vec_size / block_size) * block_size;
 
   for (int k = 0; k < aligned_end; k += block_size) {
-    U sum;
-    if constexpr (
-        bits == 6 && metal::is_same_v<T, bfloat16_t> &&
-        metal::is_same_v<S, float16_t>) {
-      sum = 0;
-      for (int i = 0; i < values_per_thread; i += 4) {
-        U x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
-        sum += x0 + x1 + x2 + x3;
-        x_thread[i] = x0;
-        x_thread[i + 1] = x1 / 64.0f;
-        x_thread[i + 2] = x2 / 16.0f;
-        x_thread[i + 3] = x3 / 4.0f;
-      }
-    } else if constexpr (
-        bits == 4 && metal::is_same_v<T, bfloat16_t> &&
-        metal::is_same_v<S, float16_t>) {
-      sum = 0;
-      for (int i = 0; i < values_per_thread; i += 4) {
-        U x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
-        sum += x0 + x1 + x2 + x3;
-        x_thread[i] = x0;
-        x_thread[i + 1] = x1 / 16.0f;
-        x_thread[i + 2] = x2 / 256.0f;
-        x_thread[i + 3] = x3 / 4096.0f;
-      }
-    } else {
-      sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
-    }
+    U sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
 
     for (int row = 0; row < results_per_simdgroup; row++) {
       int src = row;
@@ -938,8 +696,8 @@ METAL_FUNC void qmv_fast_impl(
         src = min(row, last_row);
       }
       auto wl = (const device uint8_t*)(ws + src * in_vec_size_w);
-      const device S* sl = scales + src * in_vec_size_g;
-      const device S* bl = biases + src * in_vec_size_g;
+      const device T* sl = scales + src * in_vec_size_g;
+      const device T* bl = biases + src * in_vec_size_g;
 
       U s = sl[0];
       U b = bl[0];
@@ -969,8 +727,8 @@ METAL_FUNC void qmv_fast_impl(
           src = min(row, last_row);
         }
         auto wl = (const device uint8_t*)(ws + src * in_vec_size_w);
-        const device S* sl = scales + src * in_vec_size_g;
-        const device S* bl = biases + src * in_vec_size_g;
+        const device T* sl = scales + src * in_vec_size_g;
+        const device T* bl = biases + src * in_vec_size_g;
 
         U s = sl[0];
         U b = bl[0];
@@ -983,7 +741,123 @@ METAL_FUNC void qmv_fast_impl(
   for (int row = 0; row < results_per_simdgroup; row++) {
     result[row] = simd_sum(result[row]);
     if (simd_lid == 0 && row <= last_row) {
-      y[row] = static_cast<O>(result[row]);
+      y[row] = static_cast<T>(result[row]);
+    }
+  }
+}
+
+template <typename T, int group_size, int bits, bool partial_rows>
+METAL_FUNC void qmv_loop(
+    const device uint8_t* ws,
+    const device T* scales,
+    const device T* biases,
+    const device T* x,
+    device T* y,
+    const int in_vec_size,
+    const int in_vec_size_w,
+    const int in_vec_size_g,
+    const int last_row,
+    uint simd_lid) {
+  constexpr int results_per_simdgroup = 4;
+  constexpr int packs_per_thread = 1;
+  constexpr int pack_factor = get_pack_factor<bits, 32>();
+  constexpr int bytes_per_pack = get_bytes_per_pack<bits, 32>();
+  constexpr int values_per_thread = pack_factor * packs_per_thread;
+  constexpr int block_size = values_per_thread * SIMD_SIZE;
+  static_assert(
+      block_size % group_size == 0,
+      "The block size must be a multiple of the group size.");
+
+  typedef float U;
+  thread U x_thread[values_per_thread];
+  thread U result[results_per_simdgroup] = {0};
+  (void)last_row;
+
+  int k = 0;
+  if constexpr (!partial_rows) {
+    constexpr int unroll = values_per_thread <= 8 ? 4 : 2;
+    constexpr int weight_step = block_size * bytes_per_pack / pack_factor;
+    constexpr int scale_step = block_size / group_size;
+    thread U xv[unroll][values_per_thread];
+    thread U xsum[unroll];
+    for (; k + unroll * block_size <= in_vec_size; k += unroll * block_size) {
+      for (int u = 0; u < unroll; u++) {
+        xsum[u] = load_vector<T, U, values_per_thread, bits>(
+            x + u * block_size, xv[u]);
+      }
+      for (int row = 0; row < results_per_simdgroup; row++) {
+        auto wl = (const device uint8_t*)(ws + row * in_vec_size_w);
+        const device T* sl = scales + row * in_vec_size_g;
+        const device T* bl = biases + row * in_vec_size_g;
+        for (int u = 0; u < unroll; u++) {
+          result[row] += qdot<U, values_per_thread, bits>(
+              wl + u * weight_step,
+              xv[u],
+              static_cast<U>(sl[u * scale_step]),
+              static_cast<U>(bl[u * scale_step]),
+              xsum[u]);
+        }
+      }
+      ws += unroll * weight_step;
+      scales += unroll * scale_step;
+      biases += unroll * scale_step;
+      x += unroll * block_size;
+    }
+  }
+  for (; k <= in_vec_size - block_size; k += block_size) {
+    U sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
+
+    for (int row = 0; row < results_per_simdgroup; row++) {
+      int src = row;
+      if constexpr (partial_rows) {
+        src = min(row, last_row);
+      }
+      auto wl = (const device uint8_t*)(ws + src * in_vec_size_w);
+      const device T* sl = scales + src * in_vec_size_g;
+      const device T* bl = biases + src * in_vec_size_g;
+
+      U s = sl[0];
+      U b = bl[0];
+      result[row] += qdot<U, values_per_thread, bits>(wl, x_thread, s, b, sum);
+    }
+
+    ws += block_size * bytes_per_pack / pack_factor;
+    scales += block_size / group_size;
+    biases += block_size / group_size;
+    x += block_size;
+  }
+
+  // in_vec_size is a multiple of group_size and values_per_thread divides
+  // group_size, so every in-bounds lane holds a full pack.
+  if (k < in_vec_size &&
+      static_cast<int>(simd_lid) * values_per_thread < in_vec_size - k) {
+    U sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
+
+    for (int row = 0; row < results_per_simdgroup; row++) {
+      int src = row;
+      if constexpr (partial_rows) {
+        src = min(row, last_row);
+      }
+      auto wl = (const device uint8_t*)(ws + src * in_vec_size_w);
+      const device T* sl = scales + src * in_vec_size_g;
+      const device T* bl = biases + src * in_vec_size_g;
+
+      U s = sl[0];
+      U b = bl[0];
+      result[row] += qdot<U, values_per_thread, bits>(wl, x_thread, s, b, sum);
+    }
+  }
+
+  for (int row = 0; row < results_per_simdgroup; row++) {
+    result[row] = simd_sum(result[row]);
+    if (simd_lid == 0) {
+      if constexpr (partial_rows) {
+        if (row <= last_row) {
+          y[row] = static_cast<T>(result[row]);
+        }
+      } else {
+        y[row] = static_cast<T>(result[row]);
+      }
     }
   }
 }
@@ -1007,176 +881,54 @@ METAL_FUNC void qmv_impl(
   constexpr int bytes_per_pack = get_bytes_per_pack<bits, 32>();
 
   constexpr int values_per_thread = pack_factor * packs_per_thread;
-  constexpr int block_size = values_per_thread * SIMD_SIZE;
   constexpr int scale_step_per_thread = group_size / values_per_thread;
 
+  static_assert(
+      group_size % values_per_thread == 0,
+      "The group size must be a multiple of the values per thread.");
+
   const device uint8_t* ws = (const device uint8_t*)w;
-
-  typedef float U;
-
-  thread U x_thread[values_per_thread];
-  thread U result[results_per_simdgroup] = {0};
 
   // Adjust positions
   const int in_vec_size_w = in_vec_size * bytes_per_pack / pack_factor;
   const int in_vec_size_g = in_vec_size / group_size;
   const int out_row = tid.y * (num_simdgroups * results_per_simdgroup) +
       simd_gid * results_per_simdgroup;
-  const int used_out_row = min(out_vec_size - results_per_simdgroup, out_row);
 
   if (out_row >= out_vec_size) {
     return;
   }
 
-  // In this case we need to properly guard all our reads because there isn't
-  // even 1 tile in the matrix
-  if (out_vec_size < (num_simdgroups * results_per_simdgroup)) {
-    ws +=
-        out_row * in_vec_size_w + simd_lid * packs_per_thread * bytes_per_pack;
-    scales += out_row * in_vec_size_g + simd_lid / scale_step_per_thread;
-    biases += out_row * in_vec_size_g + simd_lid / scale_step_per_thread;
-    x += tid.x * in_vec_size + simd_lid * values_per_thread;
-    y += tid.x * out_vec_size + out_row;
+  ws += out_row * in_vec_size_w + simd_lid * packs_per_thread * bytes_per_pack;
+  scales += out_row * in_vec_size_g + simd_lid / scale_step_per_thread;
+  biases += out_row * in_vec_size_g + simd_lid / scale_step_per_thread;
+  x += tid.x * in_vec_size + simd_lid * values_per_thread;
+  y += tid.x * out_vec_size + out_row;
 
-    int k = 0;
-    for (; k < in_vec_size - block_size; k += block_size) {
-      U sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
-
-      for (int row = 0;
-           row < results_per_simdgroup && out_row + row < out_vec_size;
-           row++) {
-        auto wl = (const device uint8_t*)(ws + row * in_vec_size_w);
-        const device T* sl = scales + row * in_vec_size_g;
-        const device T* bl = biases + row * in_vec_size_g;
-
-        U s = sl[0];
-        U b = bl[0];
-        result[row] +=
-            qdot<U, values_per_thread, bits>(wl, x_thread, s, b, sum);
-      }
-
-      ws += block_size * bytes_per_pack / pack_factor;
-      scales += block_size / group_size;
-      biases += block_size / group_size;
-      x += block_size;
-    }
-    const int remaining = clamp(
-        static_cast<int>(in_vec_size - k - simd_lid * values_per_thread),
-        0,
-        values_per_thread);
-    if (remaining > 0) {
-      U sum = load_vector_safe<T, U, values_per_thread, bits>(
-          x, x_thread, remaining);
-
-      for (int row = 0;
-           row < results_per_simdgroup && out_row + row < out_vec_size;
-           row++) {
-        auto wl = (const device uint8_t*)(ws + row * in_vec_size_w);
-        const device T* sl = scales + row * in_vec_size_g;
-        const device T* bl = biases + row * in_vec_size_g;
-
-        U s = sl[0];
-        U b = bl[0];
-        result[row] += qdot_safe<U, values_per_thread, bits>(
-            wl, x_thread, s, b, sum, remaining);
-      }
-    }
-
-    for (int row = 0;
-         row < results_per_simdgroup && out_row + row < out_vec_size;
-         row++) {
-      result[row] = simd_sum(result[row]);
-      if (simd_lid == 0) {
-        y[row] = static_cast<T>(result[row]);
-      }
-    }
-  }
-
-  // In this case the last tile is moved back to redo some output values
-  else {
-    ws += used_out_row * in_vec_size_w +
-        simd_lid * packs_per_thread * bytes_per_pack;
-    scales += used_out_row * in_vec_size_g + simd_lid / scale_step_per_thread;
-    biases += used_out_row * in_vec_size_g + simd_lid / scale_step_per_thread;
-    x += tid.x * in_vec_size + simd_lid * values_per_thread;
-    y += tid.x * out_vec_size + used_out_row;
-
-    constexpr int unroll = values_per_thread <= 8 ? 4 : 2;
-    constexpr int weight_step = block_size * bytes_per_pack / pack_factor;
-    constexpr int scale_step = block_size / group_size;
-    thread U xv[unroll][values_per_thread];
-    thread U xsum[unroll];
-
-    int k = 0;
-    for (; k + unroll * block_size <= in_vec_size; k += unroll * block_size) {
-      for (int u = 0; u < unroll; u++) {
-        xsum[u] = load_vector<T, U, values_per_thread, bits>(
-            x + u * block_size, xv[u]);
-      }
-
-      for (int row = 0; row < results_per_simdgroup; row++) {
-        auto wl = (const device uint8_t*)(ws + row * in_vec_size_w);
-        const device T* sl = scales + row * in_vec_size_g;
-        const device T* bl = biases + row * in_vec_size_g;
-        for (int u = 0; u < unroll; u++) {
-          result[row] += qdot<U, values_per_thread, bits>(
-              wl + u * weight_step,
-              xv[u],
-              static_cast<U>(sl[u * scale_step]),
-              static_cast<U>(bl[u * scale_step]),
-              xsum[u]);
-        }
-      }
-
-      ws += unroll * weight_step;
-      scales += unroll * scale_step;
-      biases += unroll * scale_step;
-      x += unroll * block_size;
-    }
-    for (; k < in_vec_size - block_size; k += block_size) {
-      U sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
-
-      for (int row = 0; row < results_per_simdgroup; row++) {
-        auto wl = (const device uint8_t*)(ws + row * in_vec_size_w);
-        const device T* sl = scales + row * in_vec_size_g;
-        const device T* bl = biases + row * in_vec_size_g;
-
-        U s = sl[0];
-        U b = bl[0];
-        result[row] +=
-            qdot<U, values_per_thread, bits>(wl, x_thread, s, b, sum);
-      }
-
-      ws += weight_step;
-      scales += scale_step;
-      biases += scale_step;
-      x += block_size;
-    }
-    const int remaining = clamp(
-        static_cast<int>(in_vec_size - k - simd_lid * values_per_thread),
-        0,
-        values_per_thread);
-    if (remaining > 0) {
-      U sum = load_vector_safe<T, U, values_per_thread, bits>(
-          x, x_thread, remaining);
-
-      for (int row = 0; row < results_per_simdgroup; row++) {
-        auto wl = (const device uint8_t*)(ws + row * in_vec_size_w);
-        const device T* sl = scales + row * in_vec_size_g;
-        const device T* bl = biases + row * in_vec_size_g;
-
-        U s = sl[0];
-        U b = bl[0];
-        result[row] += qdot_safe<U, values_per_thread, bits>(
-            wl, x_thread, s, b, sum, remaining);
-      }
-    }
-    for (int row = 0; row < results_per_simdgroup; row++) {
-      result[row] = simd_sum(result[row]);
-      if (simd_lid == 0) {
-        y[row] = static_cast<T>(result[row]);
-      }
-    }
+  if (out_row <= out_vec_size - results_per_simdgroup) {
+    qmv_loop<T, group_size, bits, false>(
+        ws,
+        scales,
+        biases,
+        x,
+        y,
+        in_vec_size,
+        in_vec_size_w,
+        in_vec_size_g,
+        results_per_simdgroup - 1,
+        simd_lid);
+  } else {
+    qmv_loop<T, group_size, bits, true>(
+        ws,
+        scales,
+        biases,
+        x,
+        y,
+        in_vec_size,
+        in_vec_size_w,
+        in_vec_size_g,
+        out_vec_size - 1 - out_row,
+        simd_lid);
   }
 }
 
@@ -1419,6 +1171,9 @@ METAL_FUNC void qmm_t_impl(
 
   constexpr int WM = 2;
   constexpr int WN = 2;
+  static_assert(
+      WM * WN * SIMD_SIZE == 128,
+      "affine_qmm_t max_total_threads_per_threadgroup assumes 128 threads.");
   constexpr int pack_factor = get_pack_factor<bits, 8>();
   constexpr int bytes_per_pack = get_bytes_per_pack<bits>();
 
@@ -1460,7 +1215,19 @@ METAL_FUNC void qmm_t_impl(
   loader_w_t loader_w(wl, scales, biases, K, Ws, simd_gid, simd_lid);
   mma_t mma_op(simd_gid, simd_lid);
 
-  if (num_els < BM) {
+  static_assert(
+      BM != 64 || loader_x_t::n_rows == 1, "BM=64 expects one row per thread.");
+  if constexpr (BM == 64) {
+    // Redirect unused rows to a valid row to keep one vectorized K loop.
+    if (loader_x.bi >= num_els) {
+      loader_x.src = x + loader_x.bj;
+    }
+  }
+  bool check_rows = false;
+  if constexpr (BM != 64) {
+    check_rows = num_els < BM;
+  }
+  if (check_rows) {
     if (!aligned_N && num_outs < BN) {
       for (int k = 0; k < K_eff; k += BK) {
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1652,13 +1419,13 @@ METAL_FUNC void qmm_n_impl(
   }
 }
 
-template <typename T, typename S, typename O>
+template <typename T>
 METAL_FUNC void adjust_matrix_offsets(
     const device T*& x,
     const device uint32_t*& w,
-    const device S*& scales,
-    const device S*& biases,
-    device O*& y,
+    const device T*& scales,
+    const device T*& biases,
+    device T*& y,
     int output_stride,
     const constant int& x_batch_ndims,
     const constant int* x_shape,
@@ -1675,7 +1442,7 @@ METAL_FUNC void adjust_matrix_offsets(
   if (x_batch_ndims == 1) {
     x += x_idx * x_strides[0];
   } else {
-    x += elem_to_loc(x_idx, x_shape, x_strides, x_batch_ndims);
+    x += elem_to_loc<int64_t>(x_idx, x_shape, x_strides, x_batch_ndims);
   }
   if (w_batch_ndims == 1) {
     w += w_idx * w_strides[0];
@@ -1691,12 +1458,12 @@ METAL_FUNC void adjust_matrix_offsets(
   y += tid.z * output_stride;
 }
 
-template <typename T, typename S>
+template <typename T>
 METAL_FUNC void adjust_matrix_offsets(
     const device T*& x,
     const device uint32_t*& w,
-    const device S*& scales,
-    const device S*& biases,
+    const device T*& scales,
+    const device T*& biases,
     const device uint32_t* lhs_indices,
     const device uint32_t* rhs_indices,
     device T*& y,
@@ -1729,7 +1496,7 @@ METAL_FUNC void adjust_matrix_offsets(
   if (x_batch_ndims == 1) {
     x += x_idx * x_strides[0];
   } else {
-    x += elem_to_loc(x_idx, x_shape, x_strides, x_batch_ndims);
+    x += elem_to_loc<int64_t>(x_idx, x_shape, x_strides, x_batch_ndims);
   }
   if (w_batch_ndims == 1) {
     w += w_idx * w_strides[0];
@@ -1856,165 +1623,6 @@ template <
       simd_lid);
 }
 
-// BF16 compute with F16 affine metadata storage. Qwen4-exp checkpoints store
-// packed scales/zero-points as F16 while declaring a BF16 activation stream.
-// Keep the production qmv work mapping and FP32 accumulation, but load the
-// metadata through its actual storage type instead of promoting the whole
-// projection to F32 or materializing a second BF16 metadata bank.
-template <
-    typename T,
-    int group_size,
-    int bits,
-    bool batched,
-    bool has_global_scale = false,
-    int results_per_simdgroup = 4>
-[[kernel]] void affine_qmv_fast_bf16_f16(
-    const device uint32_t* w [[buffer(0)]],
-    const device float16_t* scales [[buffer(1)]],
-    const device float16_t* biases [[buffer(2)]],
-    const device T* x [[buffer(3)]],
-    device T* y [[buffer(4)]],
-    const constant int& in_vec_size [[buffer(5)]],
-    const constant int& out_vec_size [[buffer(6)]],
-    const constant int& x_batch_ndims [[buffer(7)]],
-    const constant int* x_shape [[buffer(8)]],
-    const constant int64_t* x_strides [[buffer(9)]],
-    const constant int& w_batch_ndims [[buffer(10)]],
-    const constant int* w_shape [[buffer(11)]],
-    const constant int64_t* w_strides [[buffer(12)]],
-    const constant int64_t* s_strides [[buffer(13)]],
-    const constant int64_t* b_strides [[buffer(14)]],
-    uint3 tid [[threadgroup_position_in_grid]],
-    uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
-  static_assert(
-      !has_global_scale && results_per_simdgroup == 4,
-      "Mixed affine QMV requires the four-result affine layout");
-  if (batched) {
-    int M = x_shape[x_batch_ndims];
-    adjust_matrix_offsets<T>(
-        x,
-        w,
-        scales,
-        biases,
-        y,
-        out_vec_size * M,
-        x_batch_ndims,
-        x_shape,
-        x_strides,
-        w_batch_ndims,
-        w_shape,
-        w_strides,
-        s_strides,
-        b_strides,
-        tid);
-  }
-  qmv_fast_impl<T, group_size, bits, false, float16_t>(
-      w,
-      scales,
-      biases,
-      x,
-      y,
-      in_vec_size,
-      out_vec_size,
-      tid,
-      simd_gid,
-      simd_lid);
-}
-
-// Mixed-input q6 keeps the public promoted-F32 output contract. Loading the
-// input and metadata in their storage types must not move the consumer's
-// rounding boundary (for example, a hyper-connection residual multiply/add).
-template <
-    typename T,
-    int group_size,
-    int bits,
-    bool batched,
-    bool has_global_scale = false,
-    int results_per_simdgroup = 4>
-[[kernel]] void affine_qmv_fast_bf16_f16_f32(
-    const device uint32_t* w [[buffer(0)]],
-    const device float16_t* scales [[buffer(1)]],
-    const device float16_t* biases [[buffer(2)]],
-    const device T* x [[buffer(3)]],
-    device float* y [[buffer(4)]],
-    const constant int& in_vec_size [[buffer(5)]],
-    const constant int& out_vec_size [[buffer(6)]],
-    const constant int& x_batch_ndims [[buffer(7)]],
-    const constant int* x_shape [[buffer(8)]],
-    const constant int64_t* x_strides [[buffer(9)]],
-    const constant int& w_batch_ndims [[buffer(10)]],
-    const constant int* w_shape [[buffer(11)]],
-    const constant int64_t* w_strides [[buffer(12)]],
-    const constant int64_t* s_strides [[buffer(13)]],
-    const constant int64_t* b_strides [[buffer(14)]],
-    uint3 tid [[threadgroup_position_in_grid]],
-    uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
-  static_assert(
-      !has_global_scale && results_per_simdgroup == 4,
-      "Mixed affine QMV requires the four-result affine layout");
-  if (batched) {
-    int M = x_shape[x_batch_ndims];
-    adjust_matrix_offsets<T>(
-        x,
-        w,
-        scales,
-        biases,
-        y,
-        out_vec_size * M,
-        x_batch_ndims,
-        x_shape,
-        x_strides,
-        w_batch_ndims,
-        w_shape,
-        w_strides,
-        s_strides,
-        b_strides,
-        tid);
-  }
-  qmv_fast_impl<T, group_size, bits, false, float16_t, float>(
-      w,
-      scales,
-      biases,
-      x,
-      y,
-      in_vec_size,
-      out_vec_size,
-      tid,
-      simd_gid,
-      simd_lid);
-}
-
-// Multi-row fast qmv. Non-batched (B == 1) only: the speculative-verify
-// decode path this serves always runs a single flat [M, K] activation.
-template <typename T, const int group_size, const int bits, const int bm>
-[[kernel]] void affine_qmv_fast_mr(
-    const device uint32_t* w [[buffer(0)]],
-    const device T* scales [[buffer(1)]],
-    const device T* biases [[buffer(2)]],
-    const device T* x [[buffer(3)]],
-    device T* y [[buffer(4)]],
-    const constant int& in_vec_size [[buffer(5)]],
-    const constant int& out_vec_size [[buffer(6)]],
-    const constant int& x_rows [[buffer(7)]],
-    uint3 tid [[threadgroup_position_in_grid]],
-    uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
-  qmv_fast_mr_impl<T, group_size, bits, bm>(
-      w,
-      scales,
-      biases,
-      x,
-      y,
-      in_vec_size,
-      out_vec_size,
-      x_rows,
-      tid,
-      simd_gid,
-      simd_lid);
-}
-
 template <
     typename T,
     int group_size,
@@ -2078,6 +1686,7 @@ template <
     typename T,
     int group_size,
     int bits,
+    bool has_global_scale, // unused
     int vecs_per_tg,
     int k_lanes,
     bool batched>
@@ -2133,7 +1742,14 @@ template <
       simd_lid);
 }
 
-template <typename T, int group_size, int bits, int WK, int BN, int TM>
+template <
+    typename T,
+    int group_size,
+    int bits,
+    bool has_global_scale, // unused
+    int WK,
+    int BN,
+    int TM>
 [[kernel]] void affine_qmv_mma(
     const device uint32_t* w,
     const device T* scales,
@@ -2409,7 +2025,12 @@ template <
       simd_lid);
 }
 
-template <typename T, const int group_size, const int bits, int split_k = 32>
+template <
+    typename T,
+    const int group_size,
+    const int bits,
+    bool has_global_scale, // unused
+    int split_k = 32>
 [[kernel]] void affine_qvm_splitk(
     const device uint32_t* w [[buffer(0)]],
     const device T* scales [[buffer(1)]],
@@ -2479,7 +2100,7 @@ template <
     int BM = 32,
     int BK = 32,
     int BN = 32>
-[[kernel]] void affine_qmm_t(
+[[kernel, max_total_threads_per_threadgroup(128)]] void affine_qmm_t(
     const device uint32_t* w [[buffer(0)]],
     const device T* scales [[buffer(1)]],
     const device T* biases [[buffer(2)]],
@@ -2716,69 +2337,6 @@ template <typename T, int group_size, int bits, bool has_global_scale = false>
       b_strides,
       tid);
   qmv_fast_impl<T, group_size, bits>(
-      w,
-      scales,
-      biases,
-      x,
-      y,
-      in_vec_size,
-      out_vec_size,
-      tid,
-      simd_gid,
-      simd_lid);
-}
-
-template <typename T, int group_size, int bits, bool has_global_scale = false>
-[[kernel]] void affine_gather_qmv_fast_bf16_f16(
-    const device uint32_t* w [[buffer(0)]],
-    const device float16_t* scales [[buffer(1)]],
-    const device float16_t* biases [[buffer(2)]],
-    const device T* x [[buffer(3)]],
-    const device uint32_t* lhs_indices [[buffer(4)]],
-    const device uint32_t* rhs_indices [[buffer(5)]],
-    device T* y [[buffer(6)]],
-    const constant int& in_vec_size [[buffer(7)]],
-    const constant int& out_vec_size [[buffer(8)]],
-    const constant int& x_batch_ndims [[buffer(9)]],
-    const constant int* x_shape [[buffer(10)]],
-    const constant int64_t* x_strides [[buffer(11)]],
-    const constant int& w_batch_ndims [[buffer(12)]],
-    const constant int* w_shape [[buffer(13)]],
-    const constant int64_t* w_strides [[buffer(14)]],
-    const constant int64_t* s_strides [[buffer(15)]],
-    const constant int64_t* b_strides [[buffer(16)]],
-    const constant int& batch_ndims [[buffer(17)]],
-    const constant int* batch_shape [[buffer(18)]],
-    const constant int64_t* lhs_strides [[buffer(19)]],
-    const constant int64_t* rhs_strides [[buffer(20)]],
-    uint3 tid [[threadgroup_position_in_grid]],
-    uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
-  static_assert(!has_global_scale, "Mixed gathered QMV is affine only");
-  int M = x_shape[x_batch_ndims];
-  adjust_matrix_offsets<T>(
-      x,
-      w,
-      scales,
-      biases,
-      lhs_indices,
-      rhs_indices,
-      y,
-      out_vec_size * M,
-      batch_ndims,
-      batch_shape,
-      lhs_strides,
-      rhs_strides,
-      x_batch_ndims,
-      x_shape,
-      x_strides,
-      w_batch_ndims,
-      w_shape,
-      w_strides,
-      s_strides,
-      b_strides,
-      tid);
-  qmv_fast_impl<T, group_size, bits, false, float16_t>(
       w,
       scales,
       biases,
