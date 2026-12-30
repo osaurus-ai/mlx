@@ -1143,14 +1143,14 @@ array mmap_file_region_named(
   // Routed banks may sit under a VLM `language_model.` wrapper (MiniCPM-V 4.7
   // 35B-A3B JANGH2, 2026-10-12). The layer index stays capture group 1.
   static const std::regex canonical(
-      R"(^(?:language_model\.)?model\.layers\.(0|[1-9][0-9]*)\.(?:mlp|feed_forward)\.switch_mlp\.(gate|up|down)_proj\.tq2_(packed|scales)$)");
+      R"(^(?:(?:language_model|llm)\.)?model\.layers\.(0|[1-9][0-9]*)\.(?:mlp|feed_forward)\.switch_mlp\.(gate|up|down)_proj\.tq2_(packed|scales)$)");
   // Dense one-expert banks: K2 down projections
   // (`model.layers.L.mlp.down_proj`) and the Qwen3.5-family dense JANGH MLP
   // (`language_model.model.layers.L.mlp.{gate,up,down}_proj`, Qwen3.8-27B
   // JANGH2, 2026-10-06). The layer index stays capture group 1 for the
   // JangPress layer registry.
   static const std::regex dense_canonical(
-      R"(^(?:language_model\.)?model\.layers\.(0|[1-9][0-9]*)\.mlp\.(gate|up|down)_proj\.tq2_(packed|scales)$)");
+      R"(^(?:(?:language_model|llm)\.)?model\.layers\.(0|[1-9][0-9]*)\.mlp\.(gate|up|down)_proj\.tq2_(packed|scales)$)");
   // Nemotron-H latent MoE (Nemotron 3.5 Bolt JANGH2): gate-less relu2 routed
   // banks at `backbone.layers.L.mixer.switch_mlp.{fc1,fc2}`. The layer index
   // stays capture group 1 and the packed/scales tag group 3.
@@ -1350,10 +1350,22 @@ void save_safetensors(
     std::shared_ptr<io::Writer> out_stream,
     std::unordered_map<std::string, array> a,
     std::unordered_map<std::string, std::string> metadata /* = {} */) {
+  // Order the arrays as the reference writer does: by descending element size,
+  // then by name. Packed in this order, each array starts at a multiple of its
+  // element size, and the same arrays always give the same file.
+  std::vector<std::pair<std::string, array>> arrays(
+      std::make_move_iterator(a.begin()), std::make_move_iterator(a.end()));
+  std::sort(arrays.begin(), arrays.end(), [](const auto& l, const auto& r) {
+    if (l.second.itemsize() != r.second.itemsize()) {
+      return l.second.itemsize() > r.second.itemsize();
+    }
+    return l.first < r.first;
+  });
+
   {
     std::vector<array> to_eval;
-    to_eval.reserve(a.size());
-    for (auto& p : a) {
+    to_eval.reserve(arrays.size());
+    for (auto& p : arrays) {
       p.second = contiguous(p.second);
       to_eval.push_back(p.second);
     }
@@ -1381,41 +1393,29 @@ void save_safetensors(
   }
   parent["__metadata__"] = _metadata;
 
-  // Widest element first, as the reference writer does: each size is a multiple
-  // of a power-of-two width, so every tensor lands aligned and without a hole.
-  std::vector<std::pair<const std::string*, const array*>> order;
-  order.reserve(a.size());
-  for (auto& [key, arr] : a) {
-    order.emplace_back(&key, &arr);
-  }
-  std::sort(order.begin(), order.end(), [](const auto& l, const auto& r) {
-    auto lw = size_of(l.second->dtype());
-    auto rw = size_of(r.second->dtype());
-    return lw != rw ? lw > rw : *l.first < *r.first;
-  });
-
   size_t offset = 0;
-  for (auto& [key, arr] : order) {
+  for (auto& [key, arr] : arrays) {
     json child;
-    child["dtype"] = dtype_to_safetensor_str(arr->dtype());
-    child["shape"] = arr->shape();
-    child["data_offsets"] = std::vector<size_t>{offset, offset + arr->nbytes()};
-    parent[*key] = child;
-    offset += arr->nbytes();
+    child["dtype"] = dtype_to_safetensor_str(arr.dtype());
+    child["shape"] = arr.shape();
+    child["data_offsets"] = std::vector<size_t>{offset, offset + arr.nbytes()};
+    parent[key] = child;
+    offset += arr.nbytes();
   }
 
-  // Pad the header with spaces, which the format allows, so that the data
-  // section starts at a multiple of 8, the widest element size.
+  // Pad the header with spaces, as the format allows, so the data starts at a
+  // multiple of 8 bytes, the largest element size, and each array stays
+  // aligned in the file itself.
   auto header = parent.dump();
-  header.append((8 - (8 + header.length()) % 8) % 8, ' ');
+  header.resize((header.size() + 7) / 8 * 8, ' ');
   uint64_t header_len = header.length();
   out_stream->write(reinterpret_cast<char*>(&header_len), 8);
   out_stream->write(header.c_str(), header_len);
-  for (auto& [key, arr] : order) {
+  for (auto& [key, arr] : arrays) {
     // An empty tensor contributes a zero length span and has no data pointer
     // worth asking for.
-    if (arr->nbytes() > 0) {
-      out_stream->write(arr->data<char>(), arr->nbytes());
+    if (arr.nbytes() > 0) {
+      out_stream->write(arr.data<char>(), arr.nbytes());
     }
   }
 }

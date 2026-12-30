@@ -325,6 +325,30 @@ void init_ops(nb::module_& m) {
             otherwise.
       )pbdoc");
   m.def(
+      "copysign",
+      [](const ScalarOrArray& a_,
+         const ScalarOrArray& b_,
+         mx::StreamOrDevice s) {
+        auto [a, b] = to_arrays(a_, b_);
+        return mx::copysign(a, b, s);
+      },
+      nb::arg(),
+      nb::arg(),
+      nb::kw_only(),
+      "stream"_a = nb::none(),
+      nb::sig(
+          "def copysign(a: scalar | array, b: scalar | array, /, *, stream: StreamOrDevice = None) -> array"),
+      R"pbdoc(
+        Return the magnitude of each element of ``a`` with the sign of ``b``.
+
+        Args:
+            a (array or scalar): Input magnitudes.
+            b (array or scalar): Input signs. Must be broadcastable with ``a``.
+
+        Returns:
+            array: The signed magnitudes.
+      )pbdoc");
+  m.def(
       "positive",
       &mx::positive,
       nb::arg(),
@@ -1020,7 +1044,7 @@ void init_ops(nb::module_& m) {
         Computes ``exp(x) - 1`` with greater precision for small ``x``.
 
         Args:
-            a (array or bool or int or float): Input array or scalar with a non-complex dtype.
+            a (array or bool or int or float): Input array or scalar.
 
         Returns:
             array: The expm1 of ``a``.
@@ -1203,6 +1227,33 @@ void init_ops(nb::module_& m) {
 
         Returns:
             array: The inverse tangent of the ratio of ``a`` and ``b``.
+      )pbdoc");
+  m.def(
+      "hypot",
+      [](const ScalarOrArray& x1_,
+         const ScalarOrArray& x2_,
+         mx::StreamOrDevice s) {
+        auto [x1, x2] = to_arrays(x1_, x2_);
+        return mx::hypot(x1, x2, s);
+      },
+      nb::arg(),
+      nb::arg(),
+      nb::kw_only(),
+      "stream"_a = nb::none(),
+      nb::sig(
+          "def hypot(x1: scalar | array, x2: scalar | array, /, *, stream: StreamOrDevice = None) -> array"),
+      R"pbdoc(
+        Element-wise hypotenuse of two arrays.
+
+        Computes ``sqrt(x1**2 + x2**2)`` with NumPy-style broadcasting,
+        avoiding unnecessary intermediate overflow and underflow.
+
+        Args:
+            x1 (array or scalar): Input array or scalar.
+            x2 (array or scalar): Input array or scalar.
+
+        Returns:
+            array: The element-wise hypotenuse of ``x1`` and ``x2``.
       )pbdoc");
   m.def(
       "sinh",
@@ -1988,6 +2039,12 @@ void init_ops(nb::module_& m) {
       R"pbdoc(
         Create an array from an object that supports DLPack.
 
+        .. note::
+
+           PyTorch does not wait for queued MPS work when it exports an
+           ``mps`` tensor. Call ``torch.mps.synchronize()`` before you import
+           the tensor, or the array can contain old data.
+
         Args:
             x: Input object implementing ``__dlpack__`` and
               ``__dlpack_device__``.
@@ -2270,6 +2327,32 @@ void init_ops(nb::module_& m) {
             array: The boolean output scalar indicating if the arrays are close.
       )pbdoc");
   m.def(
+      "isin",
+      &mx::isin,
+      nb::arg(),
+      nb::arg(),
+      nb::kw_only(),
+      "invert"_a = false,
+      "stream"_a = nb::none(),
+      nb::sig(
+          "def isin(element: array, test_elements: array, /, *, invert: bool = False, stream: StreamOrDevice = None) -> array"),
+      R"pbdoc(
+        Test whether each element of ``element`` is in ``test_elements``.
+
+        Supports numpy-style broadcasting of the output over ``element``'s shape.
+
+        Args:
+            element (array): Input array.
+            test_elements (array): The values to test against. It is flattened
+              before the comparison.
+            invert (bool): If ``True``, return the elements *not* in
+              ``test_elements``. Default: ``False``.
+
+        Returns:
+            array: A boolean array with the same shape as ``element``, true
+            where the element is in ``test_elements``.
+      )pbdoc");
+  m.def(
       "all",
       [](const mx::array& a,
          const IntOrVec& axis,
@@ -2520,24 +2603,40 @@ void init_ops(nb::module_& m) {
       )pbdoc");
   m.def(
       "moveaxis",
-      &mx::moveaxis,
+      [](const mx::array& a,
+         const std::variant<int, std::vector<int>>& source,
+         const std::variant<int, std::vector<int>>& destination,
+         mx::StreamOrDevice s) {
+        if (std::holds_alternative<int>(source) &&
+            std::holds_alternative<int>(destination)) {
+          return mx::moveaxis(
+              a, std::get<int>(source), std::get<int>(destination), s);
+        }
+        auto to_vec = [](const std::variant<int, std::vector<int>>& v) {
+          if (auto pv = std::get_if<int>(&v); pv) {
+            return std::vector<int>{*pv};
+          }
+          return std::get<std::vector<int>>(v);
+        };
+        return mx::moveaxis(a, to_vec(source), to_vec(destination), s);
+      },
       nb::arg(),
       "source"_a,
       "destination"_a,
       nb::kw_only(),
       "stream"_a = nb::none(),
       nb::sig(
-          "def moveaxis(a: array, /, source: int, destination: int, *, stream: StreamOrDevice = None) -> array"),
+          "def moveaxis(a: array, /, source: int | Sequence[int], destination: int | Sequence[int], *, stream: StreamOrDevice = None) -> array"),
       R"pbdoc(
-        Move an axis to a new position.
+        Move axes of an array to new positions.
 
         Args:
             a (array): Input array.
-            source (int): Specifies the source axis.
-            destination (int): Specifies the destination axis.
+            source (int or Sequence[int]): Original positions of the axes to move.
+            destination (int or Sequence[int]): Destination positions for each of the original axes.
 
         Returns:
-            array: The array with the axis moved.
+            array: The array with moved axes.
       )pbdoc");
   m.def(
       "swapaxes",
@@ -2623,16 +2722,20 @@ void init_ops(nb::module_& m) {
       [](const mx::array& a,
          const IntOrVec& axis,
          bool keepdims,
+         std::optional<mx::Dtype> dtype,
          mx::StreamOrDevice s) {
-        return mx::sum(a, get_reduce_axes(axis, a.ndim()), keepdims, s);
+        auto axes = get_reduce_axes(axis, a.ndim());
+        return dtype ? mx::sum(a, axes, keepdims, *dtype, s)
+                     : mx::sum(a, axes, keepdims, s);
       },
       "array"_a,
       "axis"_a = nb::none(),
       "keepdims"_a = false,
       nb::kw_only(),
+      "dtype"_a = nb::none(),
       "stream"_a = nb::none(),
       nb::sig(
-          "def sum(a: array, /, axis: None | int | Sequence[int] = None, keepdims: bool = False, *, stream: StreamOrDevice = None) -> array"),
+          "def sum(a: array, /, axis: None | int | Sequence[int] = None, keepdims: bool = False, *, dtype: Dtype | None = None, stream: StreamOrDevice = None) -> array"),
       R"pbdoc(
         Sum reduce the array over the given axes.
 
@@ -2643,6 +2746,8 @@ void init_ops(nb::module_& m) {
               to reducing over the entire array.
             keepdims (bool, optional): Keep reduced axes as
               singleton dimensions, defaults to `False`.
+            dtype (Dtype, optional): Specifies the data type of the output.
+              The input is cast to this type before reduction.
 
         Returns:
             array: The output array with the corresponding axes reduced.
@@ -2687,18 +2792,22 @@ void init_ops(nb::module_& m) {
       [](const mx::array& a,
          const IntOrVec& axis,
          bool keepdims,
+         std::optional<mx::Dtype> dtype,
          mx::StreamOrDevice s) {
-        return mx::prod(a, get_reduce_axes(axis, a.ndim()), keepdims, s);
+        auto axes = get_reduce_axes(axis, a.ndim());
+        return dtype ? mx::prod(a, axes, keepdims, *dtype, s)
+                     : mx::prod(a, axes, keepdims, s);
       },
       nb::arg(),
       "axis"_a = nb::none(),
       "keepdims"_a = false,
       nb::kw_only(),
+      "dtype"_a = nb::none(),
       "stream"_a = nb::none(),
       nb::sig(
-          "def prod(a: array, /, axis: None | int | Sequence[int] = None, keepdims: bool = False, *, stream: StreamOrDevice = None) -> array"),
+          "def prod(a: array, /, axis: None | int | Sequence[int] = None, keepdims: bool = False, *, dtype: Dtype | None = None, stream: StreamOrDevice = None) -> array"),
       R"pbdoc(
-        An product reduction over the given axes.
+        A product reduction over the given axes.
 
         Args:
             a (array): Input array.
@@ -2707,6 +2816,8 @@ void init_ops(nb::module_& m) {
               to reducing over the entire array.
             keepdims (bool, optional): Keep reduced axes as
               singleton dimensions, defaults to `False`.
+            dtype (Dtype, optional): Specifies the data type of the output.
+              The input is cast to this type before reduction.
 
         Returns:
             array: The output array with the corresponding axes reduced.
@@ -3254,26 +3365,43 @@ void init_ops(nb::module_& m) {
       )pbdoc");
   m.def(
       "searchsorted",
-      &mx::searchsorted,
+      [](const mx::array& sorted_sequence,
+         const ScalarOrArray& values,
+         const std::string& side,
+         const std::optional<mx::array>& sorter,
+         mx::StreamOrDevice s) {
+        mx::array v = to_array(values, sorted_sequence.dtype());
+        if (sorter) {
+          return mx::searchsorted(sorted_sequence, v, side, *sorter, s);
+        } else {
+          return mx::searchsorted(sorted_sequence, v, side, s);
+        }
+      },
       nb::arg(),
       nb::arg(),
       "side"_a = "left",
+      "sorter"_a = nb::none(),
       nb::kw_only(),
       "stream"_a = nb::none(),
       nb::sig(
-          "def searchsorted(sorted_sequence: array, values: array, /, side: str = 'left', *, stream: StreamOrDevice = None) -> array"),
+          "def searchsorted(sorted_sequence: array, values: scalar | array, /, side: str = 'left', sorter: array | None = None, *, stream: StreamOrDevice = None) -> array"),
       R"pbdoc(
         Find the indices that keep ``sorted_sequence`` sorted when inserting ``values``.
 
         Args:
-            sorted_sequence (array): A 1-D array sorted in ascending order.
-            values (array): The values to insert. May have any shape.
+            sorted_sequence (array): A 1-D array sorted in ascending order, or
+              an unsorted 1-D array when ``sorter`` is provided.
+            values (scalar or array): The values to insert. May be a scalar or
+              an array of any shape.
             side (str, optional): Either ``'left'`` or ``'right'``. With
               ``'left'`` the first suitable index is returned, so the result is
               the number of elements strictly less than the value. With
               ``'right'`` the last is returned, so the result is the number of
               elements less than or equal to it. The two differ only where a
               value is already present. Default: ``'left'``.
+            sorter (array, optional): A 1-D integer array of indices that sort
+              ``sorted_sequence`` in ascending order. Out-of-range indices
+              result in undefined behavior. Default: ``None``.
 
         Returns:
             array: A ``uint32`` array with the same shape as ``values``, holding
@@ -3891,6 +4019,116 @@ void init_ops(nb::module_& m) {
           inclusive (bool): The i-th element of the output includes the i-th
             element of the input.
           dtype (Dtype, optional): Cast the input to this type before multiplying.
+
+        Returns:
+          array: The output array.
+      )pbdoc");
+  m.def(
+      "cumulative_sum",
+      [](const mx::array& a,
+         std::optional<int> axis,
+         bool reverse,
+         bool inclusive,
+         std::optional<mx::Dtype> dtype,
+         bool include_initial,
+         mx::StreamOrDevice s) {
+        auto out = axis ? mx::cumsum(a, *axis, reverse, inclusive, dtype, s)
+                        : mx::cumsum(a, reverse, inclusive, dtype, s);
+        if (!include_initial) {
+          return out;
+        }
+        int ax = axis.value_or(0);
+        if (ax < 0) {
+          ax += out.ndim();
+        }
+        auto shape = out.shape();
+        shape[ax] = 1;
+        auto initial = mx::zeros(shape, out.dtype(), s);
+        return reverse ? mx::concatenate({out, initial}, ax, s)
+                       : mx::concatenate({initial, out}, ax, s);
+      },
+      nb::arg(),
+      "axis"_a = nb::none(),
+      nb::kw_only(),
+      "reverse"_a = false,
+      "inclusive"_a = true,
+      "dtype"_a = nb::none(),
+      "include_initial"_a = false,
+      "stream"_a = nb::none(),
+      nb::sig(
+          "def cumulative_sum(a: array, /, axis: int | None = None, *, reverse: bool = False, inclusive: bool = True, dtype: Dtype | None = None, include_initial: bool = False, stream: StreamOrDevice = None) -> array"),
+      R"pbdoc(
+        Return the cumulative sum of the elements along the given axis.
+
+        Matches the Array API ``cumulative_sum``. When ``include_initial`` is
+        ``True`` the identity (``0``) is prepended along ``axis`` (appended when
+        ``reverse`` is ``True``), so the output is one longer along that axis.
+
+        Args:
+          a (array): Input array.
+          axis (int, optional): Optional axis to compute the cumulative sum
+            over. If unspecified the cumulative sum of the flattened array is
+            returned.
+          reverse (bool): Perform the cumulative sum in reverse.
+          inclusive (bool): The i-th element of the output includes the i-th
+            element of the input.
+          dtype (Dtype, optional): Cast the input to this type before summing.
+          include_initial (bool): Prepend the identity (``0``) along ``axis``.
+
+        Returns:
+          array: The output array.
+      )pbdoc");
+  m.def(
+      "cumulative_prod",
+      [](const mx::array& a,
+         std::optional<int> axis,
+         bool reverse,
+         bool inclusive,
+         std::optional<mx::Dtype> dtype,
+         bool include_initial,
+         mx::StreamOrDevice s) {
+        auto out = axis ? mx::cumprod(a, *axis, reverse, inclusive, dtype, s)
+                        : mx::cumprod(a, reverse, inclusive, dtype, s);
+        if (!include_initial) {
+          return out;
+        }
+        int ax = axis.value_or(0);
+        if (ax < 0) {
+          ax += out.ndim();
+        }
+        auto shape = out.shape();
+        shape[ax] = 1;
+        auto initial = mx::ones(shape, out.dtype(), s);
+        return reverse ? mx::concatenate({out, initial}, ax, s)
+                       : mx::concatenate({initial, out}, ax, s);
+      },
+      nb::arg(),
+      "axis"_a = nb::none(),
+      nb::kw_only(),
+      "reverse"_a = false,
+      "inclusive"_a = true,
+      "dtype"_a = nb::none(),
+      "include_initial"_a = false,
+      "stream"_a = nb::none(),
+      nb::sig(
+          "def cumulative_prod(a: array, /, axis: int | None = None, *, reverse: bool = False, inclusive: bool = True, dtype: Dtype | None = None, include_initial: bool = False, stream: StreamOrDevice = None) -> array"),
+      R"pbdoc(
+        Return the cumulative product of the elements along the given axis.
+
+        Matches the Array API ``cumulative_prod``. When ``include_initial`` is
+        ``True`` the identity (``1``) is prepended along ``axis`` (appended when
+        ``reverse`` is ``True``), so the output is one longer along that axis.
+
+        Args:
+          a (array): Input array.
+          axis (int, optional): Optional axis to compute the cumulative product
+            over. If unspecified the cumulative product of the flattened array
+            is returned.
+          reverse (bool): Perform the cumulative product in reverse.
+          inclusive (bool): The i-th element of the output includes the i-th
+            element of the input.
+          dtype (Dtype, optional): Cast the input to this type before multiplying.
+          include_initial (bool): Prepend the identity (``1``) along ``axis``.
 
         Returns:
           array: The output array.
@@ -4850,10 +5088,11 @@ void init_ops(nb::module_& m) {
       "group_size"_a = nb::none(),
       "bits"_a = nb::none(),
       "mode"_a = "affine",
+      "global_scale"_a = nb::none(),
       nb::kw_only(),
       "stream"_a = nb::none(),
       nb::sig(
-          "def quantized_matmul(x: array, w: array, /, scales: array, biases: array | None = None, transpose: bool = True, group_size: int | None = None, bits: int | None = None, mode: str = 'affine', *, stream: StreamOrDevice = None) -> array"),
+          "def quantized_matmul(x: array, w: array, /, scales: array, biases: array | None = None, transpose: bool = True, group_size: int | None = None, bits: int | None = None, mode: str = 'affine', global_scale: array | None = None, *, stream: StreamOrDevice = None) -> array"),
       R"pbdoc(
         Perform the matrix multiplication with the quantized matrix ``w``. The
         quantization uses one floating point scale and bias per ``group_size`` of
@@ -4876,6 +5115,8 @@ void init_ops(nb::module_& m) {
             ``w`` in the quantized array. See supported values and defaults in the
             :ref:`table of quantization modes <quantize-modes>`. Default: ``None``.
           mode (str, optional): The quantization mode. Default: ``"affine"``.
+          global_scale (array, optional): The per-input float32 scale used for
+            ``nvfp4`` quantization of ``w``. Default: ``None``.
 
         Returns:
           array: The result of the multiplication of ``x`` with ``w``.
@@ -5096,16 +5337,15 @@ void init_ops(nb::module_& m) {
       "scales"_a = nb::none(),
       "lhs_indices"_a = nb::none(),
       "rhs_indices"_a = nb::none(),
-      "group_size"_a = nb::none(),
-      "bits"_a = nb::none(),
-      "mode"_a = "nvfp4",
+      "mode_x"_a = "nvfp4",
+      "mode_w"_a = nb::none(),
       "global_scale_x"_a = nb::none(),
       "global_scale_w"_a = nb::none(),
       nb::kw_only(),
       "sorted_indices"_a = false,
       "stream"_a = nb::none(),
       nb::sig(
-          "def gather_qqmm(x: array, w: array, /, scales: array | None = None, lhs_indices: array | None = None, rhs_indices: array | None = None, group_size: int | None = None, bits: int | None = None, mode: str = 'nvfp4', global_scale_x: array | None = None, global_scale_w: array | None = None, *, sorted_indices: bool = False, stream: StreamOrDevice = None) -> array"),
+          "def gather_qqmm(x: array, w: array, /, scales: array | None = None, lhs_indices: array | None = None, rhs_indices: array | None = None, mode_x: str = 'nvfp4', mode_w: str | None = None, global_scale_x: array | None = None, global_scale_w: array | None = None, *, sorted_indices: bool = False, stream: StreamOrDevice = None) -> array"),
       R"pbdoc(
         Fused :func:`qqmm` with matrix-level gather.
 
@@ -5116,23 +5356,19 @@ void init_ops(nb::module_& m) {
         Args:
             x (array): Input array.
             w (array): Weight matrix. If quantized, it is packed in unsigned integers.
-            scales (array, optional): The scales to use per ``group_size`` elements of
-              ``w`` if ``w`` is quantized. Default: ``None``.
+            scales (array, optional): The scales for ``w`` if ``w`` is quantized.
+              Default: ``None``.
             lhs_indices (array, optional): Integer indices for ``x``. Default: ``None``.
             rhs_indices (array, optional): Integer indices for ``w``. Default: ``None``.
-            group_size (int, optional): Number of elements in ``x`` and ``w`` that
-              share a scale. See supported values and defaults in the
-              :ref:`table of quantization modes <quantize-modes>`. Default: ``None``.
-            bits (int, optional): Number of bits used to represent each element of
-              ``x`` and ``w``. See supported values and defaults in the
-              :ref:`table of quantization modes <quantize-modes>`. Default: ``None``.
-            mode (str, optional): The quantization mode. Default: ``"nvfp4"``.
+            mode_x (str, optional): The quantization mode for ``x``. Default: ``"nvfp4"``.
               Supported modes are ``nvfp4``, ``mxfp4`` and ``mxfp8``. See the
               :ref:`table of quantization modes <quantize-modes>` for details.
+            mode_w (str, optional): The quantization mode for ``w``. If ``None``,
+              defaults to ``mode_x``. Default: ``None``.
             global_scale_x (array, optional): The per-input float32 scale used for x
                 with ``"nvfp4"`` quantization. Default: ``None``.
-            global_scale_w (array, optional): The per-input float32 scale used for w
-                with ``"nvfp4"`` quantization. Default: ``None``.
+            global_scale_w (array, optional): The per-input or per-expert float32
+                scale used for w with ``"nvfp4"`` quantization. Default: ``None``.
             sorted_indices (bool, optional): May allow a faster implementation
               if the passed indices are sorted. Default: ``False``.
 
@@ -5661,34 +5897,56 @@ void init_ops(nb::module_& m) {
       )pbdoc");
   m.def(
       "result_type",
-      [](const nb::args& arrays_and_dtypes) {
-        auto to_dtype = [](const nb::handle& v) -> mx::Dtype {
+      [](const nb::args& args) {
+        mx::SmallVector<mx::Dtype> dtypes;
+        for (nb::handle v : args) {
           if (nb::isinstance<mx::array>(v)) {
-            return nb::cast<mx::array>(v).dtype();
+            dtypes.push_back(nb::cast<mx::array>(v).dtype());
           } else if (nb::isinstance<mx::Dtype>(v)) {
-            return nb::cast<mx::Dtype>(v);
-          } else {
-            throw std::invalid_argument(
-                "[result_type] Inputs must be arrays or dtypes.");
+            dtypes.push_back(nb::cast<mx::Dtype>(v));
           }
-        };
-        if (arrays_and_dtypes.size() == 0) {
+        }
+        std::optional<mx::Dtype> dtype;
+        for (mx::Dtype d : dtypes) {
+          dtype = dtype ? mx::promote_types(*dtype, d) : d;
+        }
+        for (nb::handle v : args) {
+          if (nb::isinstance<mx::array>(v) || nb::isinstance<mx::Dtype>(v)) {
+            continue;
+          } else if (nb::isinstance<nb::bool_>(v)) {
+            if (!dtype) {
+              dtype = mx::bool_;
+            }
+          } else if (nb::isinstance<nb::int_>(v)) {
+            if (!dtype || !mx::issubdtype(*dtype, mx::number)) {
+              dtype = mx::int32;
+            }
+          } else if (nb::isinstance<nb::float_>(v)) {
+            if (!dtype || !mx::issubdtype(*dtype, mx::inexact)) {
+              dtype = mx::float32;
+            }
+          } else if (PyComplex_Check(v.ptr())) {
+            if (!dtype || !mx::issubdtype(*dtype, mx::complexfloating)) {
+              dtype = mx::complex64;
+            }
+          } else {
+            throw nb::type_error("[result_type] Data type not understood.");
+          }
+        }
+        if (!dtype) {
           throw std::invalid_argument(
               "[result_type] At least one array or dtype is required.");
         }
-        mx::Dtype t = to_dtype(arrays_and_dtypes[0]);
-        for (size_t i = 1; i < arrays_and_dtypes.size(); ++i) {
-          t = mx::promote_types(t, to_dtype(arrays_and_dtypes[i]));
-        }
-        return t;
+        return *dtype;
       },
-      nb::sig("def result_type(*arrays_and_dtypes: array | Dtype) -> Dtype"),
+      nb::sig(
+          "def result_type(*arrays_and_dtypes: scalar | array | Dtype) -> Dtype"),
       R"pbdoc(
         The type that results from applying type promotion to the inputs.
 
         Args:
-            *arrays_and_dtypes (array or Dtype): A variable number of arrays
-              or dtypes.
+            *arrays_and_dtypes (scalar or array or Dtype): A variable number of
+              scalars or arrays or dtypes.
 
         Returns:
             Dtype: The result type.
@@ -6324,24 +6582,22 @@ void init_ops(nb::module_& m) {
       nb::arg(), // x
       nb::arg(), // w_q
       "scales"_a = nb::none(), // scales w
-      "group_size"_a = nb::none(),
-      "bits"_a = nb::none(),
-      "mode"_a = "nvfp4",
+      "mode_x"_a = "nvfp4",
+      "mode_w"_a = nb::none(),
       "global_scale_x"_a = nb::none(),
       "global_scale_w"_a = nb::none(),
       nb::kw_only(),
       "stream"_a = nb::none(),
       nb::sig(
-          "def qqmm(x: array, w: array, scales: array | None = None, group_size: int | None = None, bits: int | None = None, mode: str = 'nvfp4', global_scale_x: array | None = None, global_scale_w: array | None = None, *, stream: StreamOrDevice = None) -> array"),
+          "def qqmm(x: array, w: array, scales: array | None = None, mode_x: str = 'nvfp4', mode_w: str | None = None, global_scale_x: array | None = None, global_scale_w: array | None = None, *, stream: StreamOrDevice = None) -> array"),
       R"pbdoc(
       Perform a matrix multiplication using a possibly quantized weight matrix
       ``w`` and a non-quantized input ``x``. The input ``x`` is quantized on the
-      fly. The weight matrix ``w`` is used as-is if it is already quantized;
-      otherwise, it is quantized on the fly.
+      fly with ``mode_x``. The weight matrix ``w`` is used as-is if it is
+      already quantized; otherwise, it is quantized on the fly with ``mode_w``.
 
-      If ``w`` is quantized, ``scales`` must be provided, and ``group_size``,
-      ``bits``, and ``mode`` must match the parameters that were used to quantize
-      ``w``.
+      If ``w`` is quantized, ``scales`` must be provided, and ``mode_w`` must
+      match the mode that was used to quantize ``w``.
 
       Notes:
         If ``w`` is expected to receive gradients, it must be provided in
@@ -6350,22 +6606,19 @@ void init_ops(nb::module_& m) {
         If ``x`` and ``w`` are not quantized, their data types must be ``float32``,
         ``float16``, or ``bfloat16``.
         If ``w`` is quantized, it must be packed in unsigned integers.
-        ``global_scale_x`` and ``global_scale_w`` are only used for ``nvfp4`` quantization.
+        ``global_scale_x`` is only used when ``mode_x == "nvfp4"``, and
+        ``global_scale_w`` is only used when ``mode_w == "nvfp4"``.
 
       Args:
         x (array): Input array.
         w (array): Weight matrix. If quantized, it is packed in unsigned integers.
-        scales (array, optional): The scales to use per ``group_size`` elements of
-          ``w`` if ``w`` is quantized. Default: ``None``.
-        group_size (int, optional): Number of elements in ``x`` and ``w`` that
-          share a scale. See supported values and defaults in the
-          :ref:`table of quantization modes <quantize-modes>`. Default: ``None``.
-        bits (int, optional): Number of bits used to represent each element of
-          ``x`` and ``w``. See supported values and defaults in the
-          :ref:`table of quantization modes <quantize-modes>`. Default: ``None``.
-        mode (str, optional): The quantization mode. Default: ``"nvfp4"``.
+        scales (array, optional): The scales for ``w`` if ``w`` is quantized.
+          Default: ``None``.
+        mode_x (str, optional): The quantization mode for ``x``. Default: ``"nvfp4"``.
           Supported modes are ``nvfp4``, ``mxfp4`` and ``mxfp8``. See the
           :ref:`table of quantization modes <quantize-modes>` for details.
+        mode_w (str, optional): The quantization mode for ``w``. If ``None``,
+          defaults to ``mode_x``. Default: ``None``.
         global_scale_x (array, optional): The per-input float32 scale used for x
             with ``"nvfp4"`` quantization. Default: ``None``.
         global_scale_w (array, optional): The per-input float32 scale used for w
@@ -6419,8 +6672,6 @@ void init_ops(nb::module_& m) {
   m.attr("atan2") = m.attr("arctan2");
   m.attr("bitwise_left_shift") = m.attr("left_shift");
   m.attr("bitwise_right_shift") = m.attr("right_shift");
-  m.attr("cumulative_prod") = m.attr("cumprod");
-  m.attr("cumulative_sum") = m.attr("cumsum");
   m.attr("empty") = m.attr("zeros");
   m.attr("empty_like") = m.attr("zeros_like");
   m.attr("pow") = m.attr("power");
