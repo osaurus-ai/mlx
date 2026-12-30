@@ -5976,10 +5976,6 @@ array dequantize(
     StreamOrDevice s /* = {} */) {
   auto [out_type, qmode] =
       validate_mode_with_type("dequantize", scales, biases, dtype, mode);
-  if (qmode == QuantizationMode::Fp8) {
-    throw std::invalid_argument(
-        "[dequantize] Dequantizing 'fp8' is not supported yet.");
-  }
   auto [group_size, bits] =
       quantization_params_from_mode(qmode, group_size_, bits_);
   if (bits <= 0) {
@@ -6007,7 +6003,7 @@ array dequantize(
   if (qmode == QuantizationMode::Fp8) {
     validate_fp8_block_params("dequantize", qmode, group_size, bits);
     validate_quantized_input(
-        "dequantize", w, scales, group_size, bits, std::nullopt, true);
+        "dequantize", w, scales, qmode, group_size, bits, std::nullopt);
     // Expand the tile scales to the unpacked matrix and scale the elements
     auto wf = from_fp8(view(w, uint8, s), float32, s);
     auto sc = astype(scales, float32, s);

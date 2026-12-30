@@ -1396,11 +1396,11 @@ void save_safetensors(
   size_t offset = 0;
   for (auto& [key, arr] : arrays) {
     json child;
-    child["dtype"] = dtype_to_safetensor_str(arr->dtype());
-    child["shape"] = arr->shape();
-    child["data_offsets"] = std::vector<size_t>{offset, offset + arr->nbytes()};
-    parent[*key] = child;
-    offset += arr->nbytes();
+    child["dtype"] = dtype_to_safetensor_str(arr.dtype());
+    child["shape"] = arr.shape();
+    child["data_offsets"] = std::vector<size_t>{offset, offset + arr.nbytes()};
+    parent[key] = child;
+    offset += arr.nbytes();
   }
 
   // Pad the header with spaces, as the format allows, so the data starts at a
@@ -1414,8 +1414,8 @@ void save_safetensors(
   for (auto& [key, arr] : arrays) {
     // An empty tensor contributes a zero length span and has no data pointer
     // worth asking for.
-    if (arr->nbytes() > 0) {
-      out_stream->write(arr->data<char>(), arr->nbytes());
+    if (arr.nbytes() > 0) {
+      out_stream->write(arr.data<char>(), arr.nbytes());
     }
   }
 }

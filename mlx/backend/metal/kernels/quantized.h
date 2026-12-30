@@ -632,13 +632,13 @@ METAL_FUNC void qmv_quad_impl(
   }
 }
 
-template <typename T, int group_size, int bits, bool partial_rows = false>
+template <typename T, int group_size, int bits, bool partial_rows = false, typename S = T, typename O = T>
 METAL_FUNC void qmv_fast_impl(
     const device uint32_t* w,
-    const device T* scales,
-    const device T* biases,
+    const device S* scales,
+    const device S* biases,
     const device T* x,
-    device T* y,
+    device O* y,
     const constant int& in_vec_size,
     const constant int& out_vec_size,
     uint3 tid [[threadgroup_position_in_grid]],
@@ -688,7 +688,34 @@ METAL_FUNC void qmv_fast_impl(
   const int aligned_end = (in_vec_size / block_size) * block_size;
 
   for (int k = 0; k < aligned_end; k += block_size) {
-    U sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
+    U sum;
+    if constexpr (
+        bits == 6 && metal::is_same_v<T, bfloat16_t> &&
+        metal::is_same_v<S, float16_t>) {
+      sum = 0;
+      for (int i = 0; i < values_per_thread; i += 4) {
+        U x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
+        sum += x0 + x1 + x2 + x3;
+        x_thread[i] = x0;
+        x_thread[i + 1] = x1 / 64.0f;
+        x_thread[i + 2] = x2 / 16.0f;
+        x_thread[i + 3] = x3 / 4.0f;
+      }
+    } else if constexpr (
+        bits == 4 && metal::is_same_v<T, bfloat16_t> &&
+        metal::is_same_v<S, float16_t>) {
+      sum = 0;
+      for (int i = 0; i < values_per_thread; i += 4) {
+        U x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
+        sum += x0 + x1 + x2 + x3;
+        x_thread[i] = x0;
+        x_thread[i + 1] = x1 / 16.0f;
+        x_thread[i + 2] = x2 / 256.0f;
+        x_thread[i + 3] = x3 / 4096.0f;
+      }
+    } else {
+      sum = load_vector<T, U, values_per_thread, bits>(x, x_thread);
+    }
 
     for (int row = 0; row < results_per_simdgroup; row++) {
       int src = row;
@@ -696,8 +723,8 @@ METAL_FUNC void qmv_fast_impl(
         src = min(row, last_row);
       }
       auto wl = (const device uint8_t*)(ws + src * in_vec_size_w);
-      const device T* sl = scales + src * in_vec_size_g;
-      const device T* bl = biases + src * in_vec_size_g;
+      const device S* sl = scales + src * in_vec_size_g;
+      const device S* bl = biases + src * in_vec_size_g;
 
       U s = sl[0];
       U b = bl[0];
@@ -727,8 +754,8 @@ METAL_FUNC void qmv_fast_impl(
           src = min(row, last_row);
         }
         auto wl = (const device uint8_t*)(ws + src * in_vec_size_w);
-        const device T* sl = scales + src * in_vec_size_g;
-        const device T* bl = biases + src * in_vec_size_g;
+        const device S* sl = scales + src * in_vec_size_g;
+        const device S* bl = biases + src * in_vec_size_g;
 
         U s = sl[0];
         U b = bl[0];
@@ -741,7 +768,7 @@ METAL_FUNC void qmv_fast_impl(
   for (int row = 0; row < results_per_simdgroup; row++) {
     result[row] = simd_sum(result[row]);
     if (simd_lid == 0 && row <= last_row) {
-      y[row] = static_cast<T>(result[row]);
+      y[row] = static_cast<O>(result[row]);
     }
   }
 }
@@ -1419,13 +1446,13 @@ METAL_FUNC void qmm_n_impl(
   }
 }
 
-template <typename T>
+template <typename T, typename S, typename O>
 METAL_FUNC void adjust_matrix_offsets(
     const device T*& x,
     const device uint32_t*& w,
-    const device T*& scales,
-    const device T*& biases,
-    device T*& y,
+    const device S*& scales,
+    const device S*& biases,
+    device O*& y,
     int output_stride,
     const constant int& x_batch_ndims,
     const constant int* x_shape,
@@ -1458,12 +1485,12 @@ METAL_FUNC void adjust_matrix_offsets(
   y += tid.z * output_stride;
 }
 
-template <typename T>
+template <typename T, typename S>
 METAL_FUNC void adjust_matrix_offsets(
     const device T*& x,
     const device uint32_t*& w,
-    const device T*& scales,
-    const device T*& biases,
+    const device S*& scales,
+    const device S*& biases,
     const device uint32_t* lhs_indices,
     const device uint32_t* rhs_indices,
     device T*& y,
@@ -1618,6 +1645,165 @@ template <
       y,
       in_vec_size,
       out_vec_size,
+      tid,
+      simd_gid,
+      simd_lid);
+}
+
+// BF16 compute with F16 affine metadata storage. Qwen4-exp checkpoints store
+// packed scales/zero-points as F16 while declaring a BF16 activation stream.
+// Keep the production qmv work mapping and FP32 accumulation, but load the
+// metadata through its actual storage type instead of promoting the whole
+// projection to F32 or materializing a second BF16 metadata bank.
+template <
+    typename T,
+    int group_size,
+    int bits,
+    bool batched,
+    bool has_global_scale = false,
+    int results_per_simdgroup = 4>
+[[kernel]] void affine_qmv_fast_bf16_f16(
+    const device uint32_t* w [[buffer(0)]],
+    const device float16_t* scales [[buffer(1)]],
+    const device float16_t* biases [[buffer(2)]],
+    const device T* x [[buffer(3)]],
+    device T* y [[buffer(4)]],
+    const constant int& in_vec_size [[buffer(5)]],
+    const constant int& out_vec_size [[buffer(6)]],
+    const constant int& x_batch_ndims [[buffer(7)]],
+    const constant int* x_shape [[buffer(8)]],
+    const constant int64_t* x_strides [[buffer(9)]],
+    const constant int& w_batch_ndims [[buffer(10)]],
+    const constant int* w_shape [[buffer(11)]],
+    const constant int64_t* w_strides [[buffer(12)]],
+    const constant int64_t* s_strides [[buffer(13)]],
+    const constant int64_t* b_strides [[buffer(14)]],
+    uint3 tid [[threadgroup_position_in_grid]],
+    uint simd_gid [[simdgroup_index_in_threadgroup]],
+    uint simd_lid [[thread_index_in_simdgroup]]) {
+  static_assert(
+      !has_global_scale && results_per_simdgroup == 4,
+      "Mixed affine QMV requires the four-result affine layout");
+  if (batched) {
+    int M = x_shape[x_batch_ndims];
+    adjust_matrix_offsets<T>(
+        x,
+        w,
+        scales,
+        biases,
+        y,
+        out_vec_size * M,
+        x_batch_ndims,
+        x_shape,
+        x_strides,
+        w_batch_ndims,
+        w_shape,
+        w_strides,
+        s_strides,
+        b_strides,
+        tid);
+  }
+  qmv_fast_impl<T, group_size, bits, false, float16_t>(
+      w,
+      scales,
+      biases,
+      x,
+      y,
+      in_vec_size,
+      out_vec_size,
+      tid,
+      simd_gid,
+      simd_lid);
+}
+
+// Mixed-input q6 keeps the public promoted-F32 output contract. Loading the
+// input and metadata in their storage types must not move the consumer's
+// rounding boundary (for example, a hyper-connection residual multiply/add).
+template <
+    typename T,
+    int group_size,
+    int bits,
+    bool batched,
+    bool has_global_scale = false,
+    int results_per_simdgroup = 4>
+[[kernel]] void affine_qmv_fast_bf16_f16_f32(
+    const device uint32_t* w [[buffer(0)]],
+    const device float16_t* scales [[buffer(1)]],
+    const device float16_t* biases [[buffer(2)]],
+    const device T* x [[buffer(3)]],
+    device float* y [[buffer(4)]],
+    const constant int& in_vec_size [[buffer(5)]],
+    const constant int& out_vec_size [[buffer(6)]],
+    const constant int& x_batch_ndims [[buffer(7)]],
+    const constant int* x_shape [[buffer(8)]],
+    const constant int64_t* x_strides [[buffer(9)]],
+    const constant int& w_batch_ndims [[buffer(10)]],
+    const constant int* w_shape [[buffer(11)]],
+    const constant int64_t* w_strides [[buffer(12)]],
+    const constant int64_t* s_strides [[buffer(13)]],
+    const constant int64_t* b_strides [[buffer(14)]],
+    uint3 tid [[threadgroup_position_in_grid]],
+    uint simd_gid [[simdgroup_index_in_threadgroup]],
+    uint simd_lid [[thread_index_in_simdgroup]]) {
+  static_assert(
+      !has_global_scale && results_per_simdgroup == 4,
+      "Mixed affine QMV requires the four-result affine layout");
+  if (batched) {
+    int M = x_shape[x_batch_ndims];
+    adjust_matrix_offsets<T>(
+        x,
+        w,
+        scales,
+        biases,
+        y,
+        out_vec_size * M,
+        x_batch_ndims,
+        x_shape,
+        x_strides,
+        w_batch_ndims,
+        w_shape,
+        w_strides,
+        s_strides,
+        b_strides,
+        tid);
+  }
+  qmv_fast_impl<T, group_size, bits, false, float16_t, float>(
+      w,
+      scales,
+      biases,
+      x,
+      y,
+      in_vec_size,
+      out_vec_size,
+      tid,
+      simd_gid,
+      simd_lid);
+}
+
+// Multi-row fast qmv. Non-batched (B == 1) only: the speculative-verify
+// decode path this serves always runs a single flat [M, K] activation.
+template <typename T, const int group_size, const int bits, const int bm>
+[[kernel]] void affine_qmv_fast_mr(
+    const device uint32_t* w [[buffer(0)]],
+    const device T* scales [[buffer(1)]],
+    const device T* biases [[buffer(2)]],
+    const device T* x [[buffer(3)]],
+    device T* y [[buffer(4)]],
+    const constant int& in_vec_size [[buffer(5)]],
+    const constant int& out_vec_size [[buffer(6)]],
+    const constant int& x_rows [[buffer(7)]],
+    uint3 tid [[threadgroup_position_in_grid]],
+    uint simd_gid [[simdgroup_index_in_threadgroup]],
+    uint simd_lid [[thread_index_in_simdgroup]]) {
+  qmv_fast_mr_impl<T, group_size, bits, bm>(
+      w,
+      scales,
+      biases,
+      x,
+      y,
+      in_vec_size,
+      out_vec_size,
+      x_rows,
       tid,
       simd_gid,
       simd_lid);
@@ -2337,6 +2523,69 @@ template <typename T, int group_size, int bits, bool has_global_scale = false>
       b_strides,
       tid);
   qmv_fast_impl<T, group_size, bits>(
+      w,
+      scales,
+      biases,
+      x,
+      y,
+      in_vec_size,
+      out_vec_size,
+      tid,
+      simd_gid,
+      simd_lid);
+}
+
+template <typename T, int group_size, int bits, bool has_global_scale = false>
+[[kernel]] void affine_gather_qmv_fast_bf16_f16(
+    const device uint32_t* w [[buffer(0)]],
+    const device float16_t* scales [[buffer(1)]],
+    const device float16_t* biases [[buffer(2)]],
+    const device T* x [[buffer(3)]],
+    const device uint32_t* lhs_indices [[buffer(4)]],
+    const device uint32_t* rhs_indices [[buffer(5)]],
+    device T* y [[buffer(6)]],
+    const constant int& in_vec_size [[buffer(7)]],
+    const constant int& out_vec_size [[buffer(8)]],
+    const constant int& x_batch_ndims [[buffer(9)]],
+    const constant int* x_shape [[buffer(10)]],
+    const constant int64_t* x_strides [[buffer(11)]],
+    const constant int& w_batch_ndims [[buffer(12)]],
+    const constant int* w_shape [[buffer(13)]],
+    const constant int64_t* w_strides [[buffer(14)]],
+    const constant int64_t* s_strides [[buffer(15)]],
+    const constant int64_t* b_strides [[buffer(16)]],
+    const constant int& batch_ndims [[buffer(17)]],
+    const constant int* batch_shape [[buffer(18)]],
+    const constant int64_t* lhs_strides [[buffer(19)]],
+    const constant int64_t* rhs_strides [[buffer(20)]],
+    uint3 tid [[threadgroup_position_in_grid]],
+    uint simd_gid [[simdgroup_index_in_threadgroup]],
+    uint simd_lid [[thread_index_in_simdgroup]]) {
+  static_assert(!has_global_scale, "Mixed gathered QMV is affine only");
+  int M = x_shape[x_batch_ndims];
+  adjust_matrix_offsets<T>(
+      x,
+      w,
+      scales,
+      biases,
+      lhs_indices,
+      rhs_indices,
+      y,
+      out_vec_size * M,
+      batch_ndims,
+      batch_shape,
+      lhs_strides,
+      rhs_strides,
+      x_batch_ndims,
+      x_shape,
+      x_strides,
+      w_batch_ndims,
+      w_shape,
+      w_strides,
+      s_strides,
+      b_strides,
+      tid);
+  qmv_fast_impl<T, group_size, bits, false, float16_t>(
       w,
       scales,
       biases,

@@ -203,15 +203,6 @@ DEFAULT_UNARY(tan, std::tan)
 DEFAULT_UNARY(tanh, std::tanh)
 
 template <typename T>
-Simd<T, 1> abs(Simd<T, 1> in) {
-  if constexpr (std::is_unsigned_v<T>) {
-    return in;
-  } else {
-    return std::abs(in.value);
-  }
-}
-
-template <typename T>
 Simd<T, 1> expm1(Simd<T, 1> in) {
   if constexpr (is_complex<T>) {
     auto x = in.value.real();

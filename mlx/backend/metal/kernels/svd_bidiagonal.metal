@@ -79,9 +79,7 @@ kernel void svd_transform(
   auto update = pivots + m + n;
   float right = row ? 0 : right_basis[k * n + col];
   a += row ? col : col * pitch;
-  auto load = [&](uint r) -> T {
-    return row ? a[r * stride] : fma(-update[r], right, a[r]);
-  };
+  // Inline load expression for Metal 3.1 compatibility (no lambdas).
   // Long reflectors need a second read after the reduction.
   uint count = Reload ? (len - k + threads - 1) / threads : entries;
   T x[entries], dot, first;
@@ -97,7 +95,7 @@ kernel void svd_transform(
     for (uint i = 0; i < count; i++) {
       uint r = k + tid + i * threads;
       if (r < len) {
-        T value = load(r);
+        T value = row ? a[r * stride] : fma(-update[r], right, a[r]);
         float p = pivot[r] * factor;
         if constexpr (!Reload) {
           x[i] = value;
@@ -153,7 +151,7 @@ kernel void svd_transform(
     if (r < len) {
       float p = Reload ? pivot[r] * factor : b[i];
       float y = (r == k ? alpha - beta : p) * norm;
-      T old = Reload ? load(r) : x[i];
+      T old = Reload ? (row ? a[r * stride] : fma(-update[r], right, a[r])) : x[i];
       T value = fma(-dot, y, old);
       if constexpr (!row) {
         if (compensate) {
@@ -549,6 +547,29 @@ kernel void svd_extend(
       : float(pos.x == pos.y);
 }
 
+inline void svd_store_result(
+    device const float* x,
+    device float* y,
+    uint gid_y,
+    uint j,
+    uint pos,
+    uint lane,
+    bool valid,
+    uint pitch,
+    uint dim,
+    bool transpose) {
+  x += (gid_y * pitch + j) * pitch;
+  y += gid_y * dim * dim;
+  float sum = 0;
+  for (uint i = lane; i < dim; i += simd_width) {
+    sum += x[i] * x[i];
+  }
+  float scale = precise::rsqrt(simd_sum(sum));
+  for (uint i = lane; i < dim; i += simd_width) {
+    y[transpose ? pos * dim + i : i * dim + pos] = valid ? x[i] * scale : NAN;
+  }
+}
+
 template <bool ComputeUV>
 kernel void svd_result(
     device const Pole* f, device const int* exponent,
@@ -572,23 +593,10 @@ kernel void svd_result(
   }
   if constexpr (ComputeUV) {
     // Trim the padding and normalize each output column.
-    auto store = [&](device const float* x, device float* y,
-                     uint pitch, uint dim, bool transpose) {
-      x += (gid.y * pitch + j) * pitch;
-      y += gid.y * dim * dim;
-      float sum = 0;
-      for (uint i = lane; i < dim; i += simd_width) {
-        sum += x[i] * x[i];
-      }
-      float scale = precise::rsqrt(simd_sum(sum));
-      for (uint i = lane; i < dim; i += simd_width) {
-        y[transpose ? pos * dim + i : i * dim + pos] = valid ? x[i] * scale : NAN;
-      }
-    };
     if (j < cols) {
-      store(right, vt, n, cols, !wide);
+      svd_store_result(right, vt, gid.y, j, pos, lane, valid, n, cols, !wide);
     }
-    store(left, u, m, rows, wide);
+    svd_store_result(left, u, gid.y, j, pos, lane, valid, m, rows, wide);
   }
 }
 instantiate_kernel("svd_result", svd_result, true);

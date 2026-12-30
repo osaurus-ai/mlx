@@ -48,6 +48,36 @@ inline float4 products(Ptr p, Ptr q, uint m, uint lane, float sx, float sy) {
   return simd_sum(sum);
 }
 
+template <typename T, typename Ptr>
+inline void svd_rotate_pair(
+    Ptr x,
+    Ptr y,
+    uint rows,
+    bool has_pending,
+    float c,
+    T s,
+    float2 cross,
+    float2 loss,
+    uint lane) {
+  if (!has_pending) {
+    rotate_columns(x, y, rows, c, s, lane);
+    return;
+  }
+  T sp = conj(s) * T(cross.x), sq = s * T(cross.y);
+  for (uint i = lane; i < rows; i += simd_width) {
+    T a = x[i], b = y[i];
+    x[i] = a - (sp * b + T(loss.x) * a);
+    y[i] = b + (sq * a - T(loss.y) * b);
+  }
+}
+
+template <typename Ptr>
+inline void svd_fill_nan(Ptr out, size_t count, uint tid, uint threads) {
+  for (size_t i = tid; i < count; i += threads) {
+    out[i] = NAN;
+  }
+}
+
 template <typename T, bool UV, typename Ptr>
 inline bool jacobi_pair(
     Ptr a, device T* v, Params params,
@@ -128,23 +158,11 @@ inline bool jacobi_pair(
     cross = scale.yx / (1 - next);
     loss -= next;
   }
-  auto rotate = [&](auto x, auto y, uint rows) {
-    if (!pending) {
-      rotate_columns(x, y, rows, c, s, lane);
-      return;
-    }
-    T sp = conj(s) * T(cross.x), sq = s * T(cross.y);
-    for (uint i = lane; i < rows; i += simd_width) {
-      T a = x[i], b = y[i];
-      x[i] = a - (sp * b + T(loss.x) * a);
-      y[i] = b + (sq * a - T(loss.y) * b);
-    }
-  };
   if (!tiny) {
-    rotate(p, q, m);
+    svd_rotate_pair<T>(p, q, m, pending != nullptr, c, s, cross, loss, lane);
   }
   if constexpr (UV) {
-    rotate(v + col_p * n, v + col_q * n, n);
+    svd_rotate_pair<T>(v + col_p * n, v + col_q * n, n, pending != nullptr, c, s, cross, loss, lane);
   }
   return true;
 }
@@ -339,18 +357,13 @@ kernel void svd_jacobi(
   }
 
   if (exponent == INT_MAX || !converged) {
-    auto fill_nan = [&](auto out, size_t count) {
-      for (size_t i = tid; i < count; i += threads) {
-        out[i] = NAN;
-      }
-    };
-    fill_nan(values, n);
+    svd_fill_nan(values, n, tid, threads);
     if constexpr (UV) {
       if (!Local && tid == 0) {
         state[b].rank = UINT_MAX;
       }
-      fill_nan(left, size_t(m) * m);
-      fill_nan(right, size_t(n) * n);
+      svd_fill_nan(left, size_t(m) * m, tid, threads);
+      svd_fill_nan(right, size_t(n) * n, tid, threads);
     }
     return;
   }
