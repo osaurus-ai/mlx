@@ -948,6 +948,12 @@ inline Simd<T, N> atan2(Simd<T, N> a, Simd<T, N> b) {
 }
 
 template <typename T, int N, highway_detail::EnableIfVector<N> = 0>
+inline Simd<T, N> hypot(Simd<T, N> a, Simd<T, N> b) {
+  return highway_detail::map_binary(
+      a, b, [](auto x, auto y) { return std::hypot(x, y); });
+}
+
+template <typename T, int N, highway_detail::EnableIfVector<N> = 0>
 inline Simd<T, N> clz(Simd<T, N> x) {
   Simd<T, N> out;
   out.value = hn::LeadingZeroCount(x.value);
