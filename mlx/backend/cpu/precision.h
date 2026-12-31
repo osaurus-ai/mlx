@@ -20,9 +20,6 @@ MLX_API bool quantized_int8_available();
 namespace detail {
 // As env::get_var reads MLX's variables: an integer, and nonzero is on.
 MLX_API bool parse_quantized_int8(const char* value);
-// For a test: whether transposed affine 2-, 4- and 8-bit quantized matmul sums
-// bf16 and fp16 in float32, as it does with Highway. Other paths may not.
-MLX_API bool quantized_float32_accumulation();
 // For tests: sets the int8 switch for a scope, and restores it at the end.
 class QuantizedInt8Scope {
  public:
