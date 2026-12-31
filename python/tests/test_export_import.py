@@ -1,9 +1,14 @@
 # Copyright © 2024 Apple Inc.
 
+import errno
 import gc
 import json
 import os
+import struct
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 
 import mlx.core as mx
@@ -732,6 +737,49 @@ class TestExportImport(mlx_tests.MLXTestCase):
             imported = mx.import_function(path)
             self.assertTrue(mx.array_equal(imported(a)[0], call(a)))
 
+    def test_export_custom_metal_kernel_with_structs_and_attrs(self):
+        import struct
+
+        header = "struct ScaleBias { float scale; float bias; };\n"
+        source = """
+            auto* scratch = reinterpret_cast<threadgroup float*>(
+                threadgroup_memory);
+            uint lid = thread_position_in_threadgroup.x;
+            scratch[lid] = a[lid] * p->scale + p->bias;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            out[lid] = scratch[lid];
+        """
+        kernel = mx.fast.metal_kernel(
+            name="struct_attr_export",
+            input_names=["a"],
+            output_names=["out"],
+            header=header,
+            source=source,
+            max_total_threads_per_threadgroup=32,
+            struct_inputs=[("p", "ScaleBias")],
+            shared_memory=32 * 4,
+        )
+
+        def call(a):
+            return kernel(
+                inputs=[a],
+                structs=[struct.pack("@ff", 3.0, -0.5)],
+                grid=(32, 1, 1),
+                threadgroup=(32, 1, 1),
+                output_shapes=[a.shape],
+                output_dtypes=[a.dtype],
+                stream=mx.gpu,
+            )[0]
+
+        a = mx.arange(32, dtype=mx.float32)
+        path = os.path.join(self.test_dir, "metal_kernel_structs.mlxfn")
+        mx.export_function(path, call, a)
+        self.assertTrue(os.path.exists(path))
+
+        if mx.metal.is_available():
+            imported = mx.import_function(path)
+            self.assertTrue(mx.allclose(imported(a)[0], call(a)))
+
     def test_export_import_multi_with_constants(self):
 
         path = os.path.join(self.test_dir, "fn.mlxfn")
@@ -810,6 +858,20 @@ class TestExportImport(mlx_tests.MLXTestCase):
                 self.assertEqual(y.shape, (B, seq_len, H))
                 self.assertTrue(mx.allclose(y, expected))
 
+    def test_export_import_non_contiguous_constants(self):
+        path = os.path.join(self.test_dir, "fn.mlxfn")
+
+        bcast = mx.broadcast_to(mx.array([42], dtype=mx.int32), (4096,))
+        rev = mx.arange(8, dtype=mx.int32)[::-1]
+        trans = mx.arange(12, dtype=mx.int32).reshape(3, 4).T
+        for name, const in (("bcast", bcast), ("rev", rev), ("trans", trans)):
+            with self.subTest(name):
+                mx.eval(const)
+                x = mx.zeros(const.shape, dtype=mx.int32)
+                mx.export_function(path, lambda x: (x + const,), x)
+                (out,) = mx.import_function(path)(x)
+                self.assertTrue(mx.array_equal(out, const))
+
     def test_export_import_metadata(self):
         path = os.path.join(self.test_dir, "fn.mlxfn")
 
@@ -845,6 +907,136 @@ class TestExportImport(mlx_tests.MLXTestCase):
 
         with self.assertRaises(ValueError):
             mx.export_function(lambda x: None, fun, x, metadata=metadata)
+
+    @unittest.skipIf(sys.platform == "win32", "Needs the resource module")
+    def test_export_write_error(self):
+        code = textwrap.dedent(
+            """
+            import resource, signal, sys
+            import mlx.core as mx
+
+            y = mx.arange(4096, dtype=mx.float32)
+            mx.eval(y)
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+            try:
+                mx.export_function(sys.argv[1], lambda x: x + y, mx.array(1.0))
+            except RuntimeError as e:
+                print(e)
+                sys.exit(0)
+            sys.exit(1)
+            """
+        )
+
+        def run(path):
+            result = subprocess.run(
+                [sys.executable, "-c", code, path],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(os.path.basename(path), result.stdout)
+            self.assertIn(os.strerror(errno.EFBIG), result.stdout)
+            files = os.listdir(self.test_dir)
+            self.assertFalse(any(".mlxfn.tmp" in f for f in files), files)
+
+        path = os.path.join(self.test_dir, "write_error.mlxfn")
+        run(path)
+        self.assertFalse(os.path.exists(path))
+
+        with open(path, "wb") as f:
+            f.write(b"old")
+        run(path)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"old")
+
+    def test_import_invalid_dtype(self):
+        path = os.path.join(self.test_dir, "fn.mlxfn")
+        dtypes = (
+            mx.bool_,
+            mx.uint8,
+            mx.uint16,
+            mx.uint32,
+            mx.uint64,
+            mx.int8,
+            mx.int16,
+            mx.int32,
+            mx.int64,
+            mx.float16,
+            mx.float32,
+            mx.float64,
+            mx.bfloat16,
+            mx.complex64,
+        )
+        for t in dtypes:
+            with self.subTest(dtype=t), mx.stream(mx.cpu):
+                x = mx.zeros((4,), t)
+                mx.export_function(path, lambda x: (x,), x)
+                (out,) = mx.import_function(path)(x)
+                self.assertEqual(out.dtype, t)
+
+        n = 4099
+        mx.export_function(path, lambda x: (x * 2.0,), mx.zeros((n,)))
+        with open(path, "rb") as f:
+            data = f.read()
+
+        # Output node: shape, then dtype as (val, size). float32 is (10, 4).
+        node = struct.pack("<Qi", 1, n) + struct.pack("<iB", 10, 4)
+        i = data.rfind(node)
+        self.assertNotEqual(i, -1)
+        i += len(node) - 5
+        for val, size in ((10, 1), (10, 8), (11, 4), (99, 4), (-1, 4)):
+            with self.subTest(val=val, size=size):
+                bad = bytearray(data)
+                bad[i : i + 5] = struct.pack("<iB", val, size)
+                with open(path, "wb") as f:
+                    f.write(bad)
+                with self.assertRaises(RuntimeError) as cm:
+                    mx.import_function(path)
+                msg = str(cm.exception)
+                self.assertIn(f"Invalid dtype (val {val}, size {size})", msg)
+                self.assertIn(path, msg)
+
+    def test_import_invalid_sibling_lists(self):
+        path = os.path.join(self.test_dir, "fn.mlxfn")
+        n = 4099
+        x = mx.zeros((n,), mx.int32)
+        mx.export_function(path, lambda x: mx.divmod(x, 3), x)
+        with open(path, "rb") as f:
+            data = f.read()
+
+        # DivMod node: siblings count, then ids, shapes and dtypes of its two
+        # outputs. Drop the last entry of one list so the file stays well formed.
+        ids_size = struct.calcsize("<QQQ")
+        shapes = struct.pack("<QQiQi", 2, 1, n, 1, n)
+        dtypes = struct.pack("<QiBiB", 2, 7, 4, 7, 4)
+        i = data.find(shapes + dtypes)
+        self.assertGreaterEqual(i, ids_size + 8)
+        j = i + len(shapes)
+        lists = (
+            ("ids", i - ids_size, i, 8),
+            ("shapes", i, j, 12),
+            ("dtypes", j, j + len(dtypes), 5),
+        )
+        for name, start, end, size in lists:
+            with self.subTest(name):
+                bad = bytearray(data)
+                bad[start : start + 8] = struct.pack("<Q", 1)
+                del bad[end - size : end]
+                with open(path, "wb") as f:
+                    f.write(bad)
+                with self.assertRaisesRegex(RuntimeError, "corrupted.*fn.mlxfn"):
+                    mx.import_function(path)
+
+        with self.subTest("siblings count wraps"):
+            bad = bytearray(data)
+            empty = struct.pack("<QQQQ", 2**64 - 1, 0, 0, 0)
+            bad[i - ids_size - 8 : j + len(dtypes)] = empty
+            with open(path, "wb") as f:
+                f.write(bad)
+            with self.assertRaisesRegex(RuntimeError, "corrupted.*fn.mlxfn"):
+                mx.import_function(path)
 
 
 if __name__ == "__main__":

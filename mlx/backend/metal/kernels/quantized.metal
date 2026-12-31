@@ -32,9 +32,9 @@
 // affine_gather_qmm_n
 ///////////////////////////////////////////////////////////////////////////////
 
-#define instantiate_qmm(name, type, group_size, bits, aligned_n, batched) \
+#define instantiate_qmm_tile(name, type, group_size, bits, aligned_n, batched, bm) \
   instantiate_kernel( \
-      #name "_" #type "_gs_" #group_size "_b_" #bits "_hgs_0_alN_" #aligned_n "_batch_" #batched "_bm_32_bn_32", \
+      #name "_" #type "_gs_" #group_size "_b_" #bits "_hgs_0_alN_" #aligned_n "_batch_" #batched "_bm_" #bm "_bn_32", \
       name,       \
       type,       \
       group_size, \
@@ -42,9 +42,12 @@
       false,      \
       aligned_n,  \
       batched,    \
-      32,         \
+      bm,         \
       32,         \
       32)
+
+#define instantiate_qmm(name, type, group_size, bits, aligned_n, batched) \
+  instantiate_qmm_tile(name, type, group_size, bits, aligned_n, batched, 32)
 
 #define instantiate_qmm_aligned(name, type, group_size, bits) \
   instantiate_qmm(name, type, group_size, bits, 0, 0)         \
@@ -57,7 +60,7 @@
 #define instantiate_qmm_aligned_batched(name, type, group_size, bits) \
   instantiate_qmm(name, type, group_size, bits, 0, 0)                 \
   instantiate_qmm(name, type, group_size, bits, 0, 1)                 \
-  instantiate_qmm(name, type, group_size, bits, 1, 0)                 \
+  instantiate_qmm_tile(name, type, group_size, bits, 1, 0, 64)        \
   instantiate_qmm(name, type, group_size, bits, 1, 1)
 
 #define instantiate_qmm_all(type, group_size, bits) \
@@ -116,11 +119,12 @@
 
 #define instantiate_qvm_splitk(name, type, group_size, bits, split_k) \
   instantiate_kernel( \
-      #name "_" #type "_gs_" #group_size "_b_" #bits "_spk_" #split_k, \
+      #name "_" #type "_gs_" #group_size "_b_" #bits "_hgs_0_spk_" #split_k, \
       name,           \
       type,           \
       group_size,     \
       bits,           \
+      false,          \
       split_k)
 
 #define instantiate_qvm_splitk_all(type, group_size, bits)              \
@@ -173,11 +177,12 @@
 
 #define instantiate_qmv_wide(name, type, group_size, bits, vecs_per_tg, k_lanes, batched) \
   instantiate_kernel( \
-      #name "_" #type "_gs_" #group_size "_b_" #bits "_nv_" #vecs_per_tg "_kl_" #k_lanes "_batch_" #batched, \
+      #name "_" #type "_gs_" #group_size "_b_" #bits "_hgs_0_nv_" #vecs_per_tg "_kl_" #k_lanes "_batch_" #batched, \
       name,           \
       type,           \
       group_size,     \
       bits,           \
+      false,          \
       vecs_per_tg,    \
       k_lanes,        \
       batched)
@@ -201,11 +206,12 @@
 
 #define instantiate_qmv_mma(name, type, group_size, bits, wk, bn, tm) \
   instantiate_kernel( \
-      #name "_" #type "_gs_" #group_size "_b_" #bits "_wk_" #wk "_bn_" #bn "_tm_" #tm, \
+      #name "_" #type "_gs_" #group_size "_b_" #bits "_hgs_0_wk_" #wk "_bn_" #bn "_tm_" #tm, \
       name,           \
       type,           \
       group_size,     \
       bits,           \
+      false,          \
       wk,             \
       bn,             \
       tm)

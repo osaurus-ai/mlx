@@ -5,6 +5,7 @@
 #include "mlx/fast.h"
 #include "mlx/fast_primitives.h"
 #include "mlx/ops.h"
+#include "mlx/ops_impl.h"
 #include "mlx/transforms.h"
 #include "mlx/transforms_impl.h"
 
@@ -804,6 +805,13 @@ array scaled_dot_product_attention(
     throw std::invalid_argument(msg.str());
   }
 
+  if (keys.shape(-2) != values.shape(-2)) {
+    std::ostringstream msg;
+    msg << "[scaled_dot_product_attention] keys and values must have matching sequence lengths, got "
+        << keys.shape(-2) << " and " << values.shape(-2) << ".";
+    throw std::invalid_argument(msg.str());
+  }
+
   // n_heads % n_kv_heads == 0; n_heads >= 1, n_kv_heads >= 1.
   if (n_q_heads % n_kv_heads != 0) {
     std::ostringstream msg;
@@ -843,8 +851,9 @@ array scaled_dot_product_attention(
       v = expand_dims(v, 2, s);
     }
     auto scores = matmul(q, swapaxes(k, -1, -2, s), s);
-    std::optional<array> has_visible_key;
     if (has_arr_mask || do_causal || window_size > 0) {
+      auto neg_inf =
+          array(-std::numeric_limits<float>::infinity(), scores.dtype());
       // Mask must be broadcast-compatible with [B, n_q_heads, L_q, L_kv]
       auto make_or_fetch_mask = [&]() {
         if (do_causal || window_size > 0) {
@@ -881,8 +890,7 @@ array scaled_dot_product_attention(
         if (arr_mask.dtype() == bool_) {
           mask = logical_and(mask, arr_mask, s);
         } else {
-          auto minarr = array(finfo(scores.dtype()).min, scores.dtype());
-          mask = where(mask, arr_mask, minarr, s);
+          mask = where(mask, arr_mask, neg_inf, s);
         }
       }
 
@@ -894,11 +902,7 @@ array scaled_dot_product_attention(
         }
       }
       if (mask.dtype() == bool_) {
-        if (!has_sinks) {
-          has_visible_key = any(mask, -1, true, s);
-        }
-        scores = where(
-            mask, scores, array(finfo(scores.dtype()).min, scores.dtype()), s);
+        scores = where(mask, scores, neg_inf, s);
       } else {
         scores = add(scores, mask, s);
       }
@@ -914,12 +918,13 @@ array scaled_dot_product_attention(
       bsx_shape.back() = 1;
       scores = concatenate({broadcast_to(sinks, bsx_shape, s), scores}, -1, s);
     }
-    scores = softmax(scores, std::vector<int>{-1}, true, s);
-    scores = nan_to_num(scores, 0.0f, std::nullopt, std::nullopt, s);
-    if (has_visible_key) {
-      // Make sure scores are zero when all keys are masked out.
-      scores = where(*has_visible_key, scores, array(0, scores.dtype()), s);
-    }
+    // Rows with all keys masked out are zero after the softmax.
+    scores = softmax(
+        scores,
+        std::vector<int>{-1},
+        /* precise = */ true,
+        /* zero_if_all_neg_inf = */ true,
+        s);
     if (has_sinks) {
       // Slice off scores
       auto start = Shape(scores.ndim(), 0);
@@ -1242,11 +1247,15 @@ std::vector<array> gated_delta_update(
   if (state_step > 0) {
     state_shape.insert(state_shape.begin(), state_step == T ? T : 2);
   }
+  std::vector<array> inputs = {q, k, v, g, beta, h0};
+  if (has_mask) {
+    inputs.push_back(mask);
+  }
   return array::make_arrays(
       {{B, T, Hv, Dv}, std::move(state_shape)},
       {out_dtype, float32},
       std::make_shared<GatedDeltaUpdate>(s, fallback, state_step),
-      {q, k, v, g, beta, h0});
+      std::move(inputs));
 }
 
 std::vector<array> GatedDeltaUpdate::vjp(
@@ -1260,7 +1269,7 @@ std::vector<array> GatedDeltaUpdate::vjp(
   const int Dv = primals[2].shape(3);
 
   // The fused vjp takes the cotangent of the final state only.
-  if (state_step_ > 0 ||
+  if (state_step_ > 0 || primals.size() != 6 ||
       GatedDeltaUpdateVJP::use_fallback(Hk, Dk, Hv, Dv, stream()) ||
       config::get("MLX_GATED_DELTA_VJP_FALLBACK", 0)) {
     return Custom::vjp(primals, cotangents, argnums, outputs);

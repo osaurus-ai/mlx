@@ -1206,6 +1206,67 @@ class TestLayers(mlx_tests.MLXTestCase):
         self.assertEqual(y.shape, (3,))
         self.assertEqual(y.dtype, mx.float32)
 
+        # Gradients stay finite where exp(x) overflows for positive x
+        for dtype, vals in [
+            (mx.float16, [-60000.0, -15.0, -1.0, 0.0, 1.0, 15.0, 60000.0]),
+            (mx.bfloat16, [-1000.0, -100.0, -1.0, 0.0, 1.0, 100.0, 1000.0]),
+            (mx.float32, [-1000.0, -100.0, -1.0, 0.0, 1.0, 100.0, 1000.0]),
+        ]:
+            x = mx.array(vals, dtype=dtype)
+            for alpha in (1.0, 2.5):
+                expected_dx = mx.where(
+                    x > 0,
+                    mx.ones_like(x),
+                    alpha * mx.exp(mx.minimum(x, 0.0)),
+                )
+                dx = mx.grad(lambda z: nn.elu(z, alpha=alpha).astype(mx.float32).sum())(
+                    x
+                )
+                self.assertEqual(dx.dtype, dtype)
+                self.assertTrue(mx.allclose(dx, expected_dx, atol=1e-2, rtol=1e-2))
+
+                _, (jvp_out,) = mx.jvp(
+                    lambda z: nn.elu(z, alpha=alpha), [x], [mx.ones_like(x)]
+                )
+                self.assertEqual(jvp_out.dtype, dtype)
+                self.assertTrue(mx.allclose(jvp_out, expected_dx, atol=1e-2, rtol=1e-2))
+
+            # Second derivative also stays finite on positive overflow
+            d2x = mx.grad(
+                lambda z: (
+                    mx.grad(lambda w: nn.elu(w).astype(mx.float32).sum())(z)
+                    .astype(mx.float32)
+                    .sum()
+                )
+            )(x)
+            expected_d2x = mx.where(x > 0, mx.zeros_like(x), mx.exp(mx.minimum(x, 0.0)))
+            self.assertTrue(mx.allclose(d2x, expected_d2x, atol=1e-2, rtol=1e-2))
+
+            # selu delegates to elu and also stays finite
+            selu_dx = mx.grad(lambda z: nn.selu(z).astype(mx.float32).sum())(x)
+            expected_selu_dx = (
+                mx.where(
+                    x > 0,
+                    mx.ones_like(x),
+                    1.67326 * mx.exp(mx.minimum(x, 0.0)),
+                )
+                * 1.0507
+            )
+            self.assertEqual(selu_dx.dtype, dtype)
+            self.assertTrue(
+                mx.allclose(selu_dx, expected_selu_dx, atol=1e-2, rtol=1e-2)
+            )
+
+        x16 = mx.array(
+            [-60000.0, -15.0, -1.0, 0.0, 1.0, 15.0, 60000.0], dtype=mx.float16
+        )
+        cotan = mx.full(x16.shape, 4000.0, dtype=mx.float16)
+        _, (dx,) = mx.vjp(nn.elu, [x16], [cotan])
+        expected_dx16 = mx.where(
+            x16 > 0, mx.ones_like(x16), mx.exp(mx.minimum(x16, 0.0))
+        )
+        self.assertTrue(mx.allclose(dx, cotan * expected_dx16, rtol=1e-2))
+
     def test_relu6(self):
         x = mx.array([1.0, -1.0, 0.0, 7.0, -7.0])
         y = nn.relu6(x)
@@ -1674,6 +1735,21 @@ class TestLayers(mlx_tests.MLXTestCase):
         out = up(x_1d)
         self.assertEqual(out.shape, (1, 1, 1))
         self.assertTrue(np.allclose(out, x_1d[:, :1, :]))
+
+    def test_max_pool_padding_without_inf(self):
+        # Integers and booleans have no -inf, but the padding must never win
+        pool = nn.MaxPool1d(kernel_size=2, stride=2, padding=1)
+        x = mx.array([-5, -3, -4, -6]).reshape(1, 4, 1)
+        expected = mx.array([-5, -3, -6]).reshape(1, 3, 1)
+        for dtype in [mx.int8, mx.int16, mx.int32, mx.int64]:
+            with self.subTest(dtype=dtype):
+                out = pool(x.astype(dtype))
+                self.assertEqual(out.dtype, dtype)
+                self.assertTrue(mx.array_equal(out, expected))
+
+        x = mx.array([False, True, False, False]).reshape(1, 4, 1)
+        expected = mx.array([False, True, False]).reshape(1, 3, 1)
+        self.assertTrue(mx.array_equal(pool(x), expected))
 
     def test_pooling(self):
         # Test 1d pooling
@@ -2179,6 +2255,17 @@ class TestLayers(mlx_tests.MLXTestCase):
 
         with self.assertRaises(ValueError):
             nn.RNN(5, 12, nonlinearity="tanh")
+
+        # nn.ReLU() gives the same result as nn.relu
+        for nl, ref_nl in [
+            (None, nn.tanh),
+            (nn.Tanh(), nn.tanh),
+            (nn.ReLU(), nn.relu),
+        ]:
+            rnn = nn.RNN(5, 12, nonlinearity=nl)
+            expected = nn.RNN(5, 12, nonlinearity=ref_nl)
+            rnn.update(expected.parameters())
+            self.assertTrue(mx.allclose(rnn(inp), expected(inp)))
 
         inp = mx.random.normal((44, 5))
         h_out = layer(inp)

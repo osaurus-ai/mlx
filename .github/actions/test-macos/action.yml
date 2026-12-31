@@ -12,7 +12,7 @@ runs:
   steps:
     - name: Install tests dependencies
       shell: bash
-      run: uv pip install pytest pytest-xdist tensorflow
+      run: uv pip install numpy pytest pytest-xdist
 
     - name: Run tests
       shell: bash
@@ -29,6 +29,9 @@ runs:
 
         echo "::group::Run CPP tests"
         ./build/*/mlx.core/tests/tests
+        if ${{ inputs.toolkit != 'cpu' }} ; then
+          ./build/*/mlx.core/tests/alloc_failure_tests
+        fi
         echo "::endgroup::"
 
         echo "::group::Run distributed tests"
