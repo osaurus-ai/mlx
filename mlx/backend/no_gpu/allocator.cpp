@@ -39,7 +39,7 @@ class CommonAllocator : public Allocator {
   /** A general CPU allocator with buffer caching. */
  public:
   virtual Buffer malloc(size_t size) override;
-  virtual void free(Buffer buffer) override;
+  virtual void free(Buffer buffer, bool skip_cache) override;
   virtual size_t size(Buffer buffer) const override;
 
   size_t get_active_memory() const {
@@ -128,19 +128,20 @@ Buffer CommonAllocator::malloc(size_t size) {
   return Buffer{ptr};
 }
 
-void CommonAllocator::free(Buffer buffer) {
+void CommonAllocator::free(Buffer buffer, bool skip_cache) {
   auto sz = size(buffer);
   std::unique_lock lk(mutex_);
   active_memory_.store(
       active_memory_.load(std::memory_order_relaxed) - sz,
       std::memory_order_relaxed);
 
-  if (sz > 0 && buffer_cache_.cache_size() + sz <= cache_limit_) {
-    buffer_cache_.recycle_to_cache(buffer.ptr());
-  } else {
-    lk.unlock();
-    std::free(buffer.ptr());
+  if (!skip_cache && sz > 0 &&
+      buffer_cache_.cache_size() + sz <= cache_limit_ &&
+      buffer_cache_.recycle_to_cache(buffer.ptr())) {
+    return;
   }
+  lk.unlock();
+  std::free(buffer.ptr());
 }
 
 size_t CommonAllocator::size(Buffer buffer) const {

@@ -112,15 +112,36 @@ class TestReduce(mlx_tests.MLXTestCase):
 
                         for axes in (None, 0, 1, 2, (0, 1), (0, 2), (1, 2), (0, 1, 2)):
                             with self.subTest(axes=axes):
-                                if op in ("sum", "prod"):
-                                    r_np = np_op(
-                                        x, axis=axes, dtype=(getattr(np, dtype))
-                                    )
-                                else:
-                                    r_np = np_op(x, axis=axes)
+                                r_np = np_op(x, axis=axes)
                                 r_mlx = mlx_op(y, axis=axes)
-                                mx.eval(r_mlx)
                                 self.assertTrue(np.allclose(r_np, r_mlx, atol=1e-4))
+
+                                if op in ("sum", "prod"):
+                                    r_np = np_op(x, axis=axes, dtype=x.dtype)
+                                    r_mlx = mlx_op(y, axis=axes, dtype=y.dtype)
+                                    self.assertEqual(r_mlx.dtype, y.dtype)
+                                    self.assertTrue(np.allclose(r_np, r_mlx, atol=1e-4))
+
+        x = mx.array([[1.5, 2.5], [3.5, 4.5]])
+        for op, expected in ((mx.sum, 12.0), (mx.prod, 59.0625)):
+            with self.subTest(op=op):
+                result = op(x, 1, True, dtype=mx.int32)
+                self.assertEqualArray(result, op(x.astype(mx.int32), 1, True))
+                self.assertEqualArray(op(x), mx.array(expected))
+
+                for dtype in (mx.bool_, mx.int8, mx.int16, mx.uint8, mx.uint16):
+                    scalar = mx.array(1, dtype=dtype)
+                    promoted = mx.uint32 if dtype in (mx.uint8, mx.uint16) else mx.int32
+                    self.assertEqual(op(scalar).dtype, promoted)
+                    self.assertEqual(op(scalar, dtype=dtype).dtype, dtype)
+                    values = mx.array([0, 1], dtype=dtype)
+                    self.assertEqualArray(op(values, axis=()), values.astype(promoted))
+                    self.assertEqualArray(op(x, axis=(), dtype=dtype), x.astype(dtype))
+
+        self.assertEqualArray(mx.sum(mx.array([-1, 1]), dtype=mx.bool_), mx.array(True))
+        self.assertEqualArray(
+            mx.prod(mx.array([0, 1]), dtype=mx.bool_), mx.array(False)
+        )
 
     def test_arg_reduce(self):
         dtypes = [
@@ -153,6 +174,19 @@ class TestReduce(mlx_tests.MLXTestCase):
                     a = getattr(mx, op)(x)
                     b = getattr(np, op)(data)
                     self.assertEqual(a.item(), b)
+
+    def test_arg_reduce_short_axis(self):
+        rng = np.random.default_rng(0)
+        data = rng.integers(-3, 4, size=(37, 16, 53)).astype(np.float32)
+        data[:, 2::5, ::3] = np.nan
+        for axis in (0, 1, 2):
+            a = np.ascontiguousarray(np.moveaxis(data, 1, axis))
+            x = mx.array(a)
+            for op in ("argmin", "argmax"):
+                with self.subTest(axis=axis, op=op):
+                    expected = getattr(np, op)(a, axis=axis)
+                    actual = getattr(mx, op)(x, axis=axis)
+                    np.testing.assert_array_equal(actual, expected)
 
     def test_edge_case(self):
         x = (mx.random.normal((100, 1, 100, 100)) * 128).astype(mx.int32)
@@ -221,6 +255,20 @@ class TestReduce(mlx_tests.MLXTestCase):
         # An empty array with large dimensions
         a = mx.zeros((1, 2**16, 2**16, 0))
         self.assertEqual(mx.sum(a, axis=(1, 2, 3)).item(), 0)
+
+        for shape, axis in [((0, 3), 1), ((2, 0, 3), -1)]:
+            a_np = np.zeros(shape, dtype=np.float32)
+            a_mx = mx.array(a_np)
+            for op in ["argmax", "argmin"]:
+                out = getattr(mx, op)(a_mx, axis=axis)
+                mx.eval(out)
+                self.assertEqual(out.shape, getattr(np, op)(a_np, axis=axis).shape)
+
+        for shape, axis in [((3, 0), 1), ((2, 0), -1), ((0, 2, 3), 0)]:
+            a_mx = mx.zeros(shape)
+            for op in ["argmax", "argmin"]:
+                with self.assertRaises(ValueError):
+                    getattr(mx, op)(a_mx, axis=axis)
 
     def test_sum_bool(self):
         x = np.random.uniform(0, 1, size=(10, 10, 10)) > 0.5

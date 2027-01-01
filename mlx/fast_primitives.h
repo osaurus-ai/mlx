@@ -553,7 +553,8 @@ class CustomKernel : public Primitive {
       std::vector<ScalarArg> scalar_arguments,
       bool is_precompiled,
       int shared_memory,
-      CompileOptions::Data compile_options = {})
+      CompileOptions::Data compile_options = {},
+      std::vector<std::string> struct_arguments = {})
       : Primitive(stream),
         name_(std::move(name)),
         source_(std::move(source)),
@@ -566,7 +567,8 @@ class CustomKernel : public Primitive {
         scalar_arguments_(std::move(scalar_arguments)),
         is_precompiled_(is_precompiled),
         shared_memory_(shared_memory),
-        compile_options_(compile_options) {}
+        compile_options_(compile_options),
+        struct_arguments_(std::move(struct_arguments)) {}
 
   void eval_cpu(const std::vector<array>& inputs, std::vector<array>& outputs)
       override {
@@ -590,7 +592,8 @@ class CustomKernel : public Primitive {
         scalar_arguments_,
         is_precompiled_,
         shared_memory_,
-        compile_options_);
+        compile_options_,
+        struct_arguments_);
   }
 
   void set_output_shapes(std::vector<Shape> shapes) {
@@ -614,6 +617,7 @@ class CustomKernel : public Primitive {
   int shared_memory_;
   std::vector<Shape> output_shapes_;
   CompileOptions::Data compile_options_;
+  std::vector<std::string> struct_arguments_;
 };
 
 } // namespace mlx::core::fast

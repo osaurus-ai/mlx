@@ -22,8 +22,9 @@ inline int gated_delta_chunk_size(Dtype dtype, bool vectorized_g, int T) {
   }
   bool nax =
       metal::is_nax_available() && (env::enable_tf32() || dtype != float32);
-  int C = config::get("MLX_GATED_DELTA_CHUNK", 0);
-  if (C <= 0) {
+  // config::get keeps the default, so it must not depend on T.
+  int C = config::get("MLX_GATED_DELTA_CHUNK", -1);
+  if (C < 0) {
     C = T > 8 ? (nax ? 16 : 8) : 1;
   }
   return (C == 16 && !nax) ? 8 : C;
@@ -70,13 +71,6 @@ array ensure_row_contiguous(const array& x, metal::Device& d, const Stream& s) {
   }
 }
 
-array scratch_alloc(Shape shape, Dtype dt, const Stream& s) {
-  array a(std::move(shape), dt, nullptr, {});
-  a.set_data(allocator::malloc(a.nbytes()));
-  metal::get_command_encoder(s).add_temporary(a);
-  return a;
-}
-
 } // namespace
 
 bool GatedDeltaUpdate::use_fallback(
@@ -87,9 +81,6 @@ bool GatedDeltaUpdate::use_fallback(
     bool has_mask,
     Stream s) {
   if (s.device == Device::cpu) {
-    return true;
-  }
-  if (has_mask) {
     return true;
   }
   return !supported_gated_delta_shape(Hk, Dk, Hv, Dv);
@@ -121,6 +112,10 @@ void GatedDeltaUpdate::eval_gpu(
   auto g = ensure_row_contiguous(inputs[3], d, s);
   auto beta = ensure_row_contiguous(inputs[4], d, s);
   auto h0 = ensure_row_contiguous(inputs[5], d, s);
+  bool has_mask = inputs.size() > 6;
+  std::optional<array> mask = has_mask
+      ? std::optional<array>(ensure_row_contiguous(inputs[6], d, s))
+      : std::nullopt;
 
   int B = q.shape(0);
   int T = q.shape(1);
@@ -130,9 +125,11 @@ void GatedDeltaUpdate::eval_gpu(
   int Dv = v.shape(3);
 
   bool vectorized_g = (g.ndim() == 4);
-  // Only the sequential kernel stores intermediate states.
+  // Only the sequential kernel supports masks and intermediate states.
   bool store_steps = state_step_ > 0;
-  int C = store_steps ? 1 : gated_delta_chunk_size(q.dtype(), vectorized_g, T);
+  int C = (store_steps || has_mask)
+      ? 1
+      : gated_delta_chunk_size(q.dtype(), vectorized_g, T);
   const int ckpt = gated_delta_ckpt(C);
 
   std::string suffix =
@@ -140,12 +137,8 @@ void GatedDeltaUpdate::eval_gpu(
 
   auto& compute_encoder = metal::get_command_encoder(s);
 
-  out.set_data(allocator::malloc(out.nbytes()));
-  hf.set_data(allocator::malloc(hf.nbytes()));
-
-  array zero(0, out.dtype());
-  compute_encoder.add_temporary(zero);
-  fill_gpu(zero, out, s);
+  out.set_data(compute_encoder.malloc(out.nbytes()));
+  hf.set_data(compute_encoder.malloc(hf.nbytes()));
 
   // The forward is inference-only here: the vjp runs its own save pass. The
   // kernel declares buffers 9, 10 and 11 unconditionally, so bind a placeholder
@@ -155,9 +148,10 @@ void GatedDeltaUpdate::eval_gpu(
       {&save_state, MTL::DataType::DataTypeBool, 200},
       {&vectorized_g, MTL::DataType::DataTypeBool, 201},
       {&store_steps, MTL::DataType::DataTypeBool, 202},
+      {&has_mask, MTL::DataType::DataTypeBool, 203},
   };
 
-  array dummy = scratch_alloc({1}, float32, s);
+  array dummy = scratch_alloc({1}, float32, compute_encoder);
 
   switch (C) {
     case 16: {
@@ -222,6 +216,9 @@ void GatedDeltaUpdate::eval_gpu(
       if (store_steps) {
         hash_name += "_steps";
       }
+      if (has_mask) {
+        hash_name += "_mask";
+      }
 
       auto delta_kernel =
           get_gated_delta_kernel(d, base_name, hash_name, func_consts);
@@ -243,6 +240,9 @@ void GatedDeltaUpdate::eval_gpu(
         size_t state_stride = size_t(B) * Hv * Dv * Dk;
         compute_encoder.set_bytes(state_step_, 10);
         compute_encoder.set_bytes(state_stride, 11);
+      }
+      if (has_mask) {
+        compute_encoder.set_input_array(*mask, 12);
       }
 
       auto grid = MTL::Size(32, Dv, B * Hv);
@@ -323,21 +323,26 @@ void GatedDeltaUpdateVJP::eval_gpu(
 
   auto& compute_encoder = metal::get_command_encoder(s);
 
-  dq.set_data(allocator::malloc(dq.nbytes()));
-  dk.set_data(allocator::malloc(dk.nbytes()));
-  dv.set_data(allocator::malloc(dv.nbytes()));
-  dg.set_data(allocator::malloc(dg.nbytes()));
-  db.set_data(allocator::malloc(db.nbytes()));
-  dh.set_data(allocator::malloc(dh.nbytes()));
+  dq.set_data(compute_encoder.malloc(dq.nbytes()));
+  dk.set_data(compute_encoder.malloc(dk.nbytes()));
+  dv.set_data(compute_encoder.malloc(dv.nbytes()));
+  dg.set_data(compute_encoder.malloc(dg.nbytes()));
+  db.set_data(compute_encoder.malloc(db.nbytes()));
+  dh.set_data(compute_encoder.malloc(dh.nbytes()));
 
   // The kernels accumulate their gradients as fp32, so we may need a cast.
   const bool stage_fp32 = (q.dtype() != float32);
 
-  auto dq_acc = stage_fp32 ? scratch_alloc(dq.shape(), float32, s) : dq;
-  auto dk_acc = stage_fp32 ? scratch_alloc(dk.shape(), float32, s) : dk;
-  auto dv_acc = stage_fp32 ? scratch_alloc(dv.shape(), float32, s) : dv;
-  auto dg_acc = stage_fp32 ? scratch_alloc(dg.shape(), float32, s) : dg;
-  auto db_acc = stage_fp32 ? scratch_alloc(db.shape(), float32, s) : db;
+  array dq_acc =
+      stage_fp32 ? scratch_alloc(dq.shape(), float32, compute_encoder) : dq;
+  array dk_acc =
+      stage_fp32 ? scratch_alloc(dk.shape(), float32, compute_encoder) : dk;
+  array dv_acc =
+      stage_fp32 ? scratch_alloc(dv.shape(), float32, compute_encoder) : dv;
+  array dg_acc =
+      stage_fp32 ? scratch_alloc(dg.shape(), float32, compute_encoder) : dg;
+  array db_acc =
+      stage_fp32 ? scratch_alloc(db.shape(), float32, compute_encoder) : db;
 
   array zero(0, float32);
   array zero_h(0, dh.dtype());
@@ -350,13 +355,20 @@ void GatedDeltaUpdateVJP::eval_gpu(
   fill_gpu(zero, db_acc, s);
   fill_gpu(zero_h, dh, s);
 
-  array state_cache = scratch_alloc({B, Hv, n_states, Dv, Dk}, float32, s);
+  array state_cache =
+      scratch_alloc({B, Hv, n_states, Dv, Dk}, float32, compute_encoder);
   array seg_states = scratch_alloc(
-      chunked ? Shape({B, Hv, ckpt, Dv, Dk}) : Shape({1}), float32, s);
+      chunked ? Shape({B, Hv, ckpt, Dv, Dk}) : Shape({1}),
+      float32,
+      compute_encoder);
   array chunk_mats = scratch_alloc(
-      chunked ? Shape({B, Hv, n_chunks, 3, 16, 16}) : Shape({1}), float32, s);
+      chunked ? Shape({B, Hv, n_chunks, 3, 16, 16}) : Shape({1}),
+      float32,
+      compute_encoder);
   array chunk_delta = scratch_alloc(
-      chunked ? Shape({B, Hv, n_chunks, 16, Dv}) : Shape({1}), float32, s);
+      chunked ? Shape({B, Hv, n_chunks, 16, Dv}) : Shape({1}),
+      float32,
+      compute_encoder);
 
   if (chunked) {
     fill_gpu(zero, state_cache, s);
@@ -364,18 +376,20 @@ void GatedDeltaUpdateVJP::eval_gpu(
     fill_gpu(zero, chunk_delta, s);
   }
 
-  array y_scratch = scratch_alloc({B, T, Hv, Dv}, q.dtype(), s);
-  array hf_scratch = scratch_alloc({B, Hv, Dv, Dk}, float32, s);
+  array y_scratch = scratch_alloc({B, T, Hv, Dv}, q.dtype(), compute_encoder);
+  array hf_scratch = scratch_alloc({B, Hv, Dv, Dk}, float32, compute_encoder);
 
   std::string suffix =
       fmt::format("{}_{}_{}_{}_{}", get_type_string(q.dtype()), Dk, Dv, Hk, Hv);
 
   bool save_state = true;
   bool store_steps = false;
+  bool has_mask = false;
   metal::MTLFCList save_consts = {
       {&save_state, MTL::DataType::DataTypeBool, 200},
       {&vectorized_g, MTL::DataType::DataTypeBool, 201},
       {&store_steps, MTL::DataType::DataTypeBool, 202},
+      {&has_mask, MTL::DataType::DataTypeBool, 203},
   };
   metal::MTLFCList vjp_consts = {
       {&vectorized_g, MTL::DataType::DataTypeBool, 201},

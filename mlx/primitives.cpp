@@ -14,6 +14,7 @@
 #include "mlx/fft.h"
 #include "mlx/linalg.h"
 #include "mlx/ops.h"
+#include "mlx/ops_impl.h"
 #include "mlx/primitives.h"
 #include "mlx/utils.h"
 
@@ -376,26 +377,26 @@ std::vector<array> AddMM::jvp(
     const std::vector<array>& primals,
     const std::vector<array>& tangents,
     const std::vector<int>& argnums) {
+  // out = beta * c + alpha * (a @ b)
   std::vector<array> jvp;
   for (int i = 0; i < argnums.size(); ++i) {
     auto arg = argnums[i];
-    if (arg == 0) {
+    auto& tan = tangents[i];
+    if (arg == 2) {
+      auto term = multiply(array(beta_, tan.dtype()), tan, stream());
       if (jvp.empty()) {
-        jvp.push_back(matmul(tangents[i], primals[1], stream()));
+        jvp.push_back(term);
       } else {
-        jvp[0] = addmm(jvp[0], tangents[i], primals[1], 1.0f, 1.0f, stream());
-      }
-    } else if (arg == 1) {
-      if (jvp.empty()) {
-        jvp.push_back(matmul(primals[0], tangents[i], stream()));
-      } else {
-        jvp[0] = addmm(jvp[0], primals[0], tangents[i], 1.0f, 1.0f, stream());
+        jvp[0] = add(jvp[0], term, stream());
       }
     } else {
+      auto& x = arg == 0 ? tan : primals[0];
+      auto& y = arg == 0 ? primals[1] : tan;
       if (jvp.empty()) {
-        jvp.push_back(tangents[i]);
+        auto term = matmul(x, y, stream());
+        jvp.push_back(multiply(array(alpha_, term.dtype()), term, stream()));
       } else {
-        jvp[0] = add(jvp[0], tangents[i], stream());
+        jvp[0] = addmm(jvp[0], x, y, alpha_, 1.0f, stream());
       }
     }
   }
@@ -423,6 +424,12 @@ std::pair<std::vector<array>, std::vector<int>> AddMM::vmap(
   auto a = maybe_move_ax(inputs[0], axes[0]);
   auto b = maybe_move_ax(inputs[1], axes[1]);
   auto c = maybe_move_ax(inputs[2], axes[2]);
+  if (axes[0] < 0 && axes[1] < 0) {
+    // Only c is batched so broadcast a to the batch size
+    auto shape = a.shape();
+    shape.insert(shape.begin(), c.shape(0));
+    a = broadcast_to(a, shape, stream());
+  }
   return {{addmm(c, a, b, alpha_, beta_, stream())}, {0}};
 }
 
@@ -856,6 +863,27 @@ std::vector<array> AsStrided::jvp(
   assert(primals.size() == 1);
 
   return {as_strided(tangents[0], shape_, strides_, offset_, stream())};
+}
+
+std::pair<std::vector<array>, std::vector<int>> AsStrided::vmap(
+    const std::vector<array>& inputs,
+    const std::vector<int>& axes) {
+  assert(inputs.size() == 1);
+  assert(axes.size() == 1);
+
+  // as_strided reads the input as row contiguous, so with the batch axis
+  // first, batch b of a (B, 4, 5) input starts b * 20 elements in.
+  auto in = moveaxis(inputs[0], axes[0], 0, stream());
+  int64_t batch_stride = std::accumulate(
+      in.shape().begin() + 1,
+      in.shape().end(),
+      int64_t(1),
+      std::multiplies<int64_t>());
+  auto shape = shape_;
+  auto strides = strides_;
+  shape.insert(shape.begin(), in.shape(0));
+  strides.insert(strides.begin(), batch_stride);
+  return {{as_strided(in, shape, strides, offset_, stream())}, {0}};
 }
 
 bool AsStrided::is_equivalent(const Primitive& other) const {
@@ -1530,14 +1558,12 @@ std::vector<array> Convolution::vjp(
   auto group_transpose =
       [this](const array& x, int group_dim, int ax_a, int ax_b) {
         if (groups_ > 1) {
-          auto shape = x.shape();
           if (group_dim < 0) {
-            group_dim += shape.size();
+            group_dim += x.ndim();
           }
-          shape.insert(shape.begin() + group_dim, groups_);
-          shape[group_dim + 1] = shape[group_dim + 1] / groups_;
-          auto x_trans = swapaxes(
-              reshape(x, std::move(shape), stream()), ax_a, ax_b, stream());
+          // A reshape to the full shape would fix the batch size at trace time
+          auto x_split = unflatten(x, group_dim, {groups_, -1}, stream());
+          auto x_trans = swapaxes(x_split, ax_a, ax_b, stream());
           return flatten(x_trans, group_dim, group_dim + 1, stream());
         } else {
           return swapaxes(x, 0, -1, stream());
@@ -2026,7 +2052,15 @@ std::pair<std::vector<array>, std::vector<int>> Equal::vmap(
     const std::vector<array>& inputs,
     const std::vector<int>& axes) {
   auto [a, b, to_ax] = vmap_binary_op(inputs, axes, stream());
-  return {{equal(a, b, stream())}, {to_ax}};
+  auto operands = broadcast_arrays({a, b}, stream());
+  auto shape = operands[0].shape();
+  return {
+      {array(
+          std::move(shape),
+          bool_,
+          std::make_shared<Equal>(stream(), equal_nan_),
+          std::move(operands))},
+      {to_ax}};
 }
 
 bool Equal::is_equivalent(const Primitive& other) const {
@@ -2148,10 +2182,8 @@ std::vector<array> Expm1::vjp(
     const std::vector<array>& cotangents,
     const std::vector<int>& argnums,
     const std::vector<array>& outputs) {
-  return {multiply(
-      cotangents[0],
-      add(outputs[0], array(1.0f, outputs[0].dtype()), stream()),
-      stream())};
+  auto exp_x = add(outputs[0], array(1.0f, outputs[0].dtype()), stream());
+  return {multiply(cotangents[0], conjugate(exp_x, stream()), stream())};
 }
 
 std::vector<array> Expm1::jvp(
@@ -2476,7 +2508,12 @@ std::vector<array> FFT::jvp(
   auto& tan = tangents[0];
   std::vector<int> axes(axes_.begin(), axes_.end());
   if (real_ & inverse_) {
-    return {fft::irfftn(tan, axes, fft::FFTNorm::Backward, stream())};
+    Shape n;
+    for (auto ax : axes_) {
+      n.push_back(tan.shape(ax));
+    }
+    n.back() = (n.back() - 1) * 2 + odd_out_;
+    return {fft::irfftn(tan, n, axes, fft::FFTNorm::Backward, stream())};
   } else if (real_) {
     return {fft::rfftn(tan, axes, fft::FFTNorm::Backward, stream())};
   } else if (inverse_) {
@@ -2550,7 +2587,7 @@ std::vector<array> Full::vjp(
     const std::vector<array>&) {
   assert(primals.size() == 1);
   assert(argnums.size() == 1);
-  return {multiply(cotangents[0], primals[0], stream())};
+  return cotangents;
 }
 
 std::vector<array> Full::jvp(
@@ -2807,6 +2844,55 @@ std::vector<array> GreaterEqual::jvp(
     const std::vector<int>& argnums) {
   auto shape = broadcast_shapes(primals[0].shape(), primals[1].shape());
   return {zeros(shape, tangents[0].dtype(), stream())};
+}
+
+std::vector<array> Hypot::vjp(
+    const std::vector<array>& primals,
+    const std::vector<array>& cotangents,
+    const std::vector<int>& argnums,
+    const std::vector<array>& outputs) {
+  assert(primals.size() == 2);
+  assert(cotangents.size() == 1);
+  assert(outputs.size() == 1);
+
+  const auto& s = stream();
+  const array& h = outputs[0];
+  const array& dy = cotangents[0];
+
+  std::vector<array> grads;
+  grads.reserve(argnums.size());
+  for (auto arg : argnums) {
+    grads.emplace_back(multiply(divide(primals[arg], h, s), dy, s));
+  }
+  return grads;
+}
+
+std::vector<array> Hypot::jvp(
+    const std::vector<array>& primals,
+    const std::vector<array>& tangents,
+    const std::vector<int>& argnums) {
+  assert(primals.size() == 2);
+  assert(tangents.size() == argnums.size());
+
+  const auto& s = stream();
+  auto h = hypot(primals[0], primals[1], s);
+  auto jvp_fun = [&](int i) {
+    return multiply(divide(primals[argnums[i]], h, s), tangents[i], s);
+  };
+  auto out = jvp_fun(0);
+  if (argnums.size() > 1) {
+    out = add(out, jvp_fun(1), s);
+  }
+  return {out};
+}
+
+std::pair<std::vector<array>, std::vector<int>> Hypot::vmap(
+    const std::vector<array>& inputs,
+    const std::vector<int>& axes) {
+  assert(inputs.size() == 2);
+  assert(axes.size() == 2);
+  auto [a, b, to_ax] = vmap_binary_op(inputs, axes, stream());
+  return {{hypot(a, b, stream())}, {to_ax}};
 }
 
 std::vector<array> Imag::vjp(
@@ -3208,7 +3294,11 @@ std::pair<std::vector<array>, std::vector<int>> Matmul::vmap(
   };
   auto a = maybe_move_ax(inputs[0], axes[0]);
   auto b = maybe_move_ax(inputs[1], axes[1]);
-  return {{matmul(a, b, stream())}, {0}};
+  return {{matmul(a, b, allow_tf32_, stream())}, {0}};
+}
+
+bool Matmul::is_equivalent(const Primitive& other) const {
+  return allow_tf32_ == static_cast<const Matmul&>(other).allow_tf32_;
 }
 
 std::vector<Shape> Matmul::output_shapes(const std::vector<array>& inputs) {
@@ -3347,16 +3437,11 @@ std::vector<array> Select::jvp(
     if (arg == 0) {
       return zeros_like(primals[1], stream());
     } else if (arg == 1) {
-      return multiply(
-          astype(primals[0], tangents[i].dtype(), stream()),
-          tangents[i],
-          stream());
+      return where(
+          primals[0], tangents[i], array(0, tangents[i].dtype()), stream());
     } else {
-      return multiply(
-          astype(
-              logical_not(primals[0], stream()), tangents[i].dtype(), stream()),
-          tangents[i],
-          stream());
+      return where(
+          primals[0], array(0, tangents[i].dtype()), tangents[i], stream());
     }
   };
 
@@ -3380,16 +3465,17 @@ std::vector<array> Select::vjp(
     if (arg == 0) {
       vjps.push_back(zeros_like(primals[0], stream()));
     } else if (arg == 1) {
-      vjps.push_back(multiply(
-          astype(primals[0], cotangents[0].dtype(), stream()),
+      // Multiplying by a mask gives nan for an inf cotangent, as in
+      // sqrt(where(x > 0, x, 0)) at x <= 0
+      vjps.push_back(where(
+          primals[0],
           cotangents[0],
+          array(0, cotangents[0].dtype()),
           stream()));
     } else if (arg == 2) {
-      vjps.push_back(multiply(
-          astype(
-              logical_not(primals[0], stream()),
-              cotangents[0].dtype(),
-              stream()),
+      vjps.push_back(where(
+          primals[0],
+          array(0, cotangents[0].dtype()),
           cotangents[0],
           stream()));
     }
@@ -3601,13 +3687,14 @@ std::vector<array> Power::vjp(
   std::vector<array> vjps;
   for (auto arg : argnums) {
     if (arg == 0) {
-      vjps.push_back(multiply(
-          power(
-              primals[0],
-              subtract(primals[1], array(1, primals[0].dtype()), stream()),
-              stream()),
+      // x ** 0 is constant. Use 0 as the exponent to get 0 and not inf * 0.
+      auto exp = where(
+          equal(primals[1], array(0, primals[1].dtype()), stream()),
           primals[1],
-          stream()));
+          subtract(primals[1], array(1, primals[0].dtype()), stream()),
+          stream());
+      vjps.push_back(
+          multiply(power(primals[0], exp, stream()), primals[1], stream()));
     } else {
       auto& exp = outputs[0];
       auto exp_vjp = multiply(log(primals[0], stream()), outputs[0], stream());
@@ -3685,6 +3772,22 @@ QuantizationMode string_to_quantization_mode(
   throw std::invalid_argument(msg);
 }
 
+std::pair<int, int> quantization_params_from_mode(QuantizationMode mode) {
+  switch (mode) {
+    case QuantizationMode::Affine:
+      return {64, 4};
+    case QuantizationMode::Nvfp4:
+      return {16, 4};
+    case QuantizationMode::Mxfp4:
+      return {32, 4};
+    case QuantizationMode::Mxfp8:
+      return {32, 8};
+    case QuantizationMode::Fp8:
+      return {128, 8};
+  }
+  throw std::invalid_argument("Invalid quantization mode.");
+}
+
 std::pair<std::vector<array>, std::vector<int>> QuantizedMatmul::vmap(
     const std::vector<array>& inputs,
     const std::vector<int>& axes) {
@@ -3697,6 +3800,12 @@ std::vector<array> QuantizedMatmul::vjp(
     const std::vector<int>& argnums,
     const std::vector<array>&) {
   std::vector<array> vjps;
+  auto biases = (mode_ == QuantizationMode::Affine)
+      ? std::optional<array>(primals[3])
+      : std::nullopt;
+  auto global_scale = (mode_ != QuantizationMode::Affine && primals.size() == 4)
+      ? std::optional<array>(primals[3])
+      : std::nullopt;
 
   // We rely on the fact that w is always 2D so transpose is simple
   std::optional<array> dsb = std::nullopt;
@@ -3707,19 +3816,22 @@ std::vector<array> QuantizedMatmul::vjp(
           cotangents[0],
           primals[1],
           primals[2],
-          mode_ == QuantizationMode::Affine ? std::optional<array>(primals[3])
-                                            : std::nullopt,
+          biases,
           !transpose_,
           group_size_,
           bits_,
           quantization_mode_to_string(mode_),
+          global_scale,
           stream()));
     }
 
-    // gradient wrt to w_q, scales or biases
+    // gradient wrt to w_q, scales, biases or the global scale
     else if (arg == 1) {
       throw std::runtime_error(
           "[QuantizedMatmul::vjp] no gradient wrt the quantized weights.");
+    } else if (global_scale && arg == 3) {
+      throw std::runtime_error(
+          "[QuantizedMatmul::vjp] no gradient wrt the global scale.");
     } else {
       if (mode_ != QuantizationMode::Affine) {
         std::ostringstream msg;
@@ -3767,16 +3879,22 @@ std::vector<array> QuantizedMatmul::jvp(
     throw std::runtime_error(
         "[QuantizedMatmul::jvp] No JVP wrt the quantized matrix yet.");
   }
+  auto biases = (mode_ == QuantizationMode::Affine)
+      ? std::optional<array>(primals[3])
+      : std::nullopt;
+  auto global_scale = (mode_ != QuantizationMode::Affine && primals.size() == 4)
+      ? std::optional<array>(primals[3])
+      : std::nullopt;
   return {quantized_matmul(
       tangents[0],
       primals[1],
       primals[2],
-      mode_ == QuantizationMode::Affine ? std::optional<array>(primals[3])
-                                        : std::nullopt,
+      biases,
       transpose_,
       group_size_,
       bits_,
       quantization_mode_to_string(mode_),
+      global_scale,
       stream())};
 }
 
@@ -3797,8 +3915,9 @@ std::vector<Shape> QuantizedMatmul::output_shapes(
 
 bool QQMatmul::is_equivalent(const Primitive& other) const {
   const QQMatmul& qm_other = static_cast<const QQMatmul&>(other);
-  return group_size_ == qm_other.group_size_ && bits_ == qm_other.bits_ &&
-      mode_ == qm_other.mode_;
+  return mode_x_ == qm_other.mode_x_ && mode_w_ == qm_other.mode_w_ &&
+      has_global_scale_x_ == qm_other.has_global_scale_x_ &&
+      has_global_scale_w_ == qm_other.has_global_scale_w_;
 }
 
 std::vector<Shape> QQMatmul::output_shapes(const std::vector<array>& inputs) {
@@ -3809,53 +3928,53 @@ std::vector<Shape> QQMatmul::output_shapes(const std::vector<array>& inputs) {
 }
 
 std::vector<array> QQMatmul::vjp(
-    const std::vector<array>& primals, // non quantized x, non quantized w, if
-                                       // nvfp4 global_scale_x, global_scale_w
-    const std::vector<array>& cotangents, // non quantized upstream grads
+    const std::vector<array>& primals,
+    const std::vector<array>& cotangents,
     const std::vector<int>& argnums,
     const std::vector<array>&) {
-  bool is_nvfp4 = mode_ == QuantizationMode::Nvfp4;
-  assert(primals.size() == 2 || (is_nvfp4 && primals.size() == 4));
+  size_t expected_size = 2 + has_global_scale_x_ + has_global_scale_w_;
+  assert(primals.size() == expected_size);
 
   std::vector<array> vjps;
   auto& cotan = cotangents[0];
   auto& s = stream();
-  // primal[1] -- non quantized w (N, K)
-  // primal[0] -- non quantized activations (M, K)
-  // cotan -- non quantized grads (M, N)
-  auto qmode = quantization_mode_to_string(mode_);
-  std::optional<array> cotan_amax = (primals.size() == 4)
+  auto mode_x = quantization_mode_to_string(mode_x_);
+  auto mode_w = quantization_mode_to_string(mode_w_);
+
+  std::optional<array> global_scale_x;
+  std::optional<array> global_scale_w;
+  size_t idx = 2;
+  if (has_global_scale_x_) {
+    global_scale_x = primals[idx++];
+  }
+  if (has_global_scale_w_) {
+    global_scale_w = primals[idx++];
+  }
+
+  std::optional<array> cotan_amax = has_global_scale_x_
       ? std::make_optional(astype(max(abs(cotan, s), s), float32, s))
       : std::nullopt;
 
-  auto get_primal_scale = [&](int idx) {
-    return (primals.size() == 4) ? std::make_optional(primals[idx])
-                                 : std::nullopt;
-  };
-
   for (auto arg : argnums) {
-    if (arg == 0) { // gradient wrt to x
-      // We transpose weights -> quantize along N
+    if (arg == 0) {
       vjps.push_back(qqmm(
-          cotan, //  M X N
-          swapaxes(primals[1], -1, -2, s), // assuming that w is 2D
+          cotan,
+          swapaxes(primals[1], -1, -2, s),
           {},
-          group_size_,
-          bits_,
-          qmode,
+          mode_x,
+          mode_w,
           cotan_amax,
-          get_primal_scale(3), // global_scale_w (for w.T)
+          global_scale_w,
           s));
-    } else if (arg == 1) { // gradient wrt to weights
+    } else if (arg == 1) {
       vjps.push_back(qqmm(
-          swapaxes(cotan, -1, -2, s), // (N, M)
-          swapaxes(primals[0], -1, -2, s), // (K, M)
+          swapaxes(cotan, -1, -2, s),
+          swapaxes(primals[0], -1, -2, s),
           {},
-          group_size_,
-          bits_,
-          qmode,
+          mode_x,
+          mode_x,
           cotan_amax,
-          get_primal_scale(2), // global_scale_x (for x.T)
+          global_scale_x,
           s));
     } else {
       vjps.push_back(zeros_like(primals[arg], s));
@@ -4032,8 +4151,11 @@ std::vector<Shape> GatherQMM::output_shapes(const std::vector<array>& inputs) {
 
 bool GatherQQMM::is_equivalent(const Primitive& other) const {
   const GatherQQMM& qm_other = static_cast<const GatherQQMM&>(other);
-  return group_size_ == qm_other.group_size_ && bits_ == qm_other.bits_ &&
-      mode_ == qm_other.mode_;
+  return mode_x_ == qm_other.mode_x_ && mode_w_ == qm_other.mode_w_ &&
+      has_global_scale_x_ == qm_other.has_global_scale_x_ &&
+      has_global_scale_w_ == qm_other.has_global_scale_w_ &&
+      left_sorted_ == qm_other.left_sorted_ &&
+      right_sorted_ == qm_other.right_sorted_;
 }
 
 std::vector<Shape> GatherQQMM::output_shapes(const std::vector<array>& inputs) {
@@ -5656,7 +5778,10 @@ std::pair<std::vector<array>, std::vector<int>> Softmax::vmap(
   } else {
     softmax_axes.push_back(-2);
   }
-  return {{softmax(inputs[0], softmax_axes, precise_, stream())}, axes};
+  return {
+      {softmax(
+          inputs[0], softmax_axes, precise_, zero_if_all_neg_inf_, stream())},
+      axes};
 }
 
 std::vector<array> Softmax::vjp(
@@ -5680,7 +5805,12 @@ std::vector<array> Softmax::jvp(
     const std::vector<int>& argnums) {
   assert(primals.size() == 1);
   assert(tangents.size() == 1);
-  auto s = softmax(primals[0], std::vector<int>{-1}, precise_, stream());
+  auto s = softmax(
+      primals[0],
+      std::vector<int>{-1},
+      precise_,
+      zero_if_all_neg_inf_,
+      stream());
   auto sv = multiply(s, tangents[0], stream());
   return {subtract(
       sv,
@@ -5690,7 +5820,8 @@ std::vector<array> Softmax::jvp(
 
 bool Softmax::is_equivalent(const Primitive& other) const {
   const Softmax& s_other = static_cast<const Softmax&>(other);
-  return precise_ == s_other.precise_;
+  return precise_ == s_other.precise_ &&
+      zero_if_all_neg_inf_ == s_other.zero_if_all_neg_inf_;
 }
 
 std::pair<std::vector<array>, std::vector<int>> SearchSorted::vmap(
@@ -6028,11 +6159,12 @@ std::vector<array> Tanh::vjp(
     const std::vector<array>& primals,
     const std::vector<array>& cotangents,
     const std::vector<int>& argnums,
-    const std::vector<array>&) {
-  // The vjp conjugates the jvp's multiplier (a no-op for real inputs).
-  return {conjugate(
-      jvp(primals, {conjugate(cotangents[0], stream())}, argnums)[0],
-      stream())};
+    const std::vector<array>& outputs) {
+  auto& y = outputs[0];
+  auto one = array(1.0f, y.dtype());
+  auto dy =
+      multiply(subtract(one, y, stream()), add(one, y, stream()), stream());
+  return {multiply(cotangents[0], conjugate(dy, stream()), stream())};
 }
 
 std::vector<array> Tanh::jvp(
@@ -6041,8 +6173,12 @@ std::vector<array> Tanh::jvp(
     const std::vector<int>& argnums) {
   assert(primals.size() == 1);
   assert(argnums.size() == 1);
-  array cosh_sq = square(cosh(primals[0], stream()), stream());
-  return {divide(tangents[0], cosh_sq, stream())};
+  // 1 / cosh(x)^2 gives NaN in higher derivatives when cosh overflows
+  auto y = tanh(primals[0], stream());
+  auto one = array(1.0f, y.dtype());
+  auto dy =
+      multiply(subtract(one, y, stream()), add(one, y, stream()), stream());
+  return {multiply(tangents[0], dy, stream())};
 }
 
 std::pair<std::vector<array>, std::vector<int>> Tanh::vmap(
@@ -6549,22 +6685,22 @@ std::vector<array> LUF::vjp(
   auto g1 = block(cotan, 0, k, 0, k);
   auto g2 = n > k ? block(cotan, 0, m, k, n) : block(cotan, k, m, 0, n);
 
-  auto phi_l = matmul(mT(l1), tril(g1, -1, s), s);
-  auto phi_u = matmul(triu(g1, 0, s), mT(u1), s);
+  auto phi_l = matmul(mT(l1), tril(g1, -1, s), false, s);
+  auto phi_u = matmul(triu(g1, 0, s), mT(u1), false, s);
   if (n > k) {
-    phi_l = subtract(phi_l, matmul(g2, mT(block(u, 0, k, k, n)), s), s);
+    phi_l = subtract(phi_l, matmul(g2, mT(block(u, 0, k, k, n)), false, s), s);
   } else if (m > k) {
-    phi_u = subtract(phi_u, matmul(mT(block(l, k, m, 0, k)), g2, s), s);
+    phi_u = subtract(phi_u, matmul(mT(block(l, k, m, 0, k)), g2, false, s), s);
   }
   auto phi = add(tril(phi_l, -1, s), triu(phi_u, 0, s), s);
 
   auto l1_inv_t = mT(linalg::tri_inv(l1, /* upper = */ false, s));
   auto u1_inv_t = mT(linalg::tri_inv(u1, /* upper = */ true, s));
-  auto grad = matmul(matmul(l1_inv_t, phi, s), u1_inv_t, s);
+  auto grad = matmul(matmul(l1_inv_t, phi, false, s), u1_inv_t, false, s);
   if (n > k) {
-    grad = concatenate({grad, matmul(l1_inv_t, g2, s)}, -1, s);
+    grad = concatenate({grad, matmul(l1_inv_t, g2, false, s)}, -1, s);
   } else if (m > k) {
-    grad = concatenate({grad, matmul(g2, u1_inv_t, s)}, -2, s);
+    grad = concatenate({grad, matmul(g2, u1_inv_t, false, s)}, -2, s);
   }
   return {take_along_axis(grad, expand_dims(outputs[2], -1, s), -2, s)};
 }

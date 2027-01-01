@@ -2,7 +2,6 @@
 ## Missing Extensions  (linalg, fft)
 array_api_tests/test_linalg.py::test_cholesky
 array_api_tests/test_linalg.py::test_det
-array_api_tests/test_linalg.py::test_diagonal
 array_api_tests/test_linalg.py::test_eigh
 array_api_tests/test_linalg.py::test_eigvalsh
 array_api_tests/test_linalg.py::test_eig
@@ -10,51 +9,27 @@ array_api_tests/test_linalg.py::test_eigvals
 array_api_tests/test_linalg.py::test_inv
 array_api_tests/test_linalg.py::test_linalg_matmul
 array_api_tests/test_linalg.py::test_matmul
-array_api_tests/test_linalg.py::test_matrix_norm
-array_api_tests/test_linalg.py::test_matrix_power
-array_api_tests/test_linalg.py::test_matrix_rank
-array_api_tests/test_linalg.py::test_outer
 array_api_tests/test_linalg.py::test_pinv
 array_api_tests/test_linalg.py::test_qr
 array_api_tests/test_linalg.py::test_slogdet
 array_api_tests/test_linalg.py::test_solve
 array_api_tests/test_linalg.py::test_svd
-array_api_tests/test_linalg.py::test_svdvals
 array_api_tests/test_linalg.py::test_linalg_tensordot
 array_api_tests/test_linalg.py::test_tensordot
-array_api_tests/test_linalg.py::test_trace
 array_api_tests/test_linalg.py::test_linalg_vecdot
 array_api_tests/test_linalg.py::test_vecdot
-array_api_tests/test_linalg.py::test_vecdot_conj
-array_api_tests/test_linalg.py::test_vector_norm
 array_api_tests/test_linalg.py::test_eigvals
-
-# test_fft.py
-## Missing Extensions (linalg, fft)
-array_api_tests/test_fft.py::test_hfft
-array_api_tests/test_fft.py::test_ihfft
+### Fails on Metal: ords 2, -2 and "nuc" use SVD, which is CPU-only.
+array_api_tests/test_linalg.py::test_matrix_norm
+### linalg.inv (used for n < 0) is CPU only and float32/float64 only.
+### The test calls mx.eye with complex64, which fails on the GPU.
+array_api_tests/test_linalg.py::test_matrix_power
 
 # test_has_names.py
 ## Missing Functions
-array_api_tests/test_has_names.py::test_has_names[linalg-diagonal]
-array_api_tests/test_has_names.py::test_has_names[linalg-matmul]
-array_api_tests/test_has_names.py::test_has_names[linalg-matrix_norm]
-array_api_tests/test_has_names.py::test_has_names[linalg-matrix_power]
-array_api_tests/test_has_names.py::test_has_names[linalg-matrix_rank]
-array_api_tests/test_has_names.py::test_has_names[linalg-outer]
-array_api_tests/test_has_names.py::test_has_names[linalg-svdvals]
-array_api_tests/test_has_names.py::test_has_names[linalg-tensordot]
-array_api_tests/test_has_names.py::test_has_names[linalg-trace]
-array_api_tests/test_has_names.py::test_has_names[linalg-vecdot]
-array_api_tests/test_has_names.py::test_has_names[linalg-vector_norm]
-array_api_tests/test_has_names.py::test_has_names[fft-hfft]
-array_api_tests/test_has_names.py::test_has_names[fft-ihfft]
-array_api_tests/test_has_names.py::test_has_names[elementwise-copysign]
-array_api_tests/test_has_names.py::test_has_names[elementwise-hypot]
 array_api_tests/test_has_names.py::test_has_names[elementwise-nextafter]
 array_api_tests/test_has_names.py::test_has_names[array_method-to_device]
 array_api_tests/test_has_names.py::test_has_names[array_attribute-device]
-array_api_tests/test_has_names.py::test_has_names[set-isin]
 array_api_tests/test_has_names.py::test_has_names[set-unique_all]
 array_api_tests/test_has_names.py::test_has_names[set-unique_counts]
 array_api_tests/test_has_names.py::test_has_names[set-unique_inverse]
@@ -65,27 +40,14 @@ array_api_tests/test_has_names.py::test_has_names[searching-nonzero]
 ## Missing Extensions (linalg, fft)
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.cholesky]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.det]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.diagonal]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.eigh]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.eigvalsh]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.inv]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.matmul]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.matrix_norm]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.matrix_power]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.matrix_rank]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.outer]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.pinv]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.qr]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.slogdet]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.solve]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.svd]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.svdvals]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.tensordot]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.trace]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.vecdot]
-array_api_tests/test_signatures.py::test_extension_func_signature[linalg.vector_norm]
-array_api_tests/test_signatures.py::test_extension_func_signature[fft.hfft]
-array_api_tests/test_signatures.py::test_extension_func_signature[fft.ihfft]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.cholesky]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.det]
 array_api_tests/test_signatures.py::test_extension_func_signature[linalg.eigh]
@@ -97,30 +59,17 @@ array_api_tests/test_signatures.py::test_extension_func_signature[linalg.solve]
 ## Missing functions
 array_api_tests/test_signatures.py::test_array_method_signature[to_device]
 array_api_tests/test_signatures.py::test_func_signature[nextafter]
-array_api_tests/test_signatures.py::test_func_signature[hypot]
-array_api_tests/test_signatures.py::test_func_signature[copysign]
 array_api_tests/test_signatures.py::test_func_signature[nonzero]
-array_api_tests/test_signatures.py::test_func_signature[isin]
 array_api_tests/test_signatures.py::test_func_signature[unique_all]
 array_api_tests/test_signatures.py::test_func_signature[unique_counts]
 array_api_tests/test_signatures.py::test_func_signature[unique_inverse]
 array_api_tests/test_signatures.py::test_func_signature[unique_values]
 
 ## Missing arguments
-### Missing argument `include_initial`
-array_api_tests/test_signatures.py::test_func_signature[cumulative_sum]
-### Missing argument `include_initial`
-array_api_tests/test_signatures.py::test_func_signature[cumulative_prod]
-### Missing argument `dtype`
-array_api_tests/test_signatures.py::test_func_signature[prod]
 ### Missing argument `correction`
 array_api_tests/test_signatures.py::test_func_signature[std]
-### Missing argument `dtype`
-array_api_tests/test_signatures.py::test_func_signature[sum]
 ### Missing argument `correction`
 array_api_tests/test_signatures.py::test_func_signature[var]
-### Missing argument `sorter`
-array_api_tests/test_signatures.py::test_func_signature[searchsorted]
 ### Missing argument `device`
 array_api_tests/test_signatures.py::test_func_signature[asarray]
 ### Missing argument `device`
@@ -147,18 +96,12 @@ array_api_tests/test_signatures.py::test_func_signature[clip]
 
 # test_operators_and_elementwise_functions.py
 ## Missing functions
-array_api_tests/test_operators_and_elementwise_functions.py::test_copysign
-array_api_tests/test_operators_and_elementwise_functions.py::test_hypot
 array_api_tests/test_operators_and_elementwise_functions.py::test_nextafter
 array_api_tests/test_operators_and_elementwise_functions.py::test_binary_with_scalars_real[nextafter]
-array_api_tests/test_operators_and_elementwise_functions.py::test_binary_with_scalars_real[hypot]
-array_api_tests/test_operators_and_elementwise_functions.py::test_binary_with_scalars_real[copysign]
 
 ## Missing complex kernels
 array_api_tests/test_operators_and_elementwise_functions.py::test_acosh
 array_api_tests/test_operators_and_elementwise_functions.py::test_asinh
-array_api_tests/test_operators_and_elementwise_functions.py::test_atanh
-array_api_tests/test_operators_and_elementwise_functions.py::test_expm1
 
 ## Missing arguments
 ### edge case
@@ -188,10 +131,6 @@ array_api_tests/test_statistical_functions.py::test_var
 array_api_tests/test_statistical_functions.py::test_cumulative_sum
 ### Missing argument `include_initial` and does not promote uint8 results to uint32
 array_api_tests/test_statistical_functions.py::test_cumulative_prod
-### Missing argument `include_initial` and does not promote uint8 results to uint32
-array_api_tests/test_statistical_functions.py::test_prod
-### Missing argument `include_initial` and does not promote uint8 results to uint32
-array_api_tests/test_statistical_functions.py::test_sum
 
 # test_manipulation_functions.py
 ## Missing arguments
@@ -201,8 +140,6 @@ array_api_tests/test_manipulation_functions.py::test_reshape
 ## Other failures
 ### `repeats` only accepts int
 array_api_tests/test_manipulation_functions.py::test_repeat
-### `source` `destination` only accepts ints
-array_api_tests/test_manipulation_functions.py::test_moveaxis
 
 # test_data_type_functions.py
 ## Missing arguments
@@ -211,19 +148,13 @@ array_api_tests/test_data_type_functions.py::test_astype
 ### 
 array_api_tests/test_data_type_functions.py::test_can_cast
 
-## Other failures
-### MLX result_type() does not accept Python scalar values alongside dtypes
-array_api_tests/test_data_type_functions.py::TestResultType::test_with_scalars
-
 
 # test_searching_functions.py
-## Missing arguments
-### Missing argument `sorter`
+## Other failures
+### Returns uint32 instead of default indexing dtype int32
 array_api_tests/test_searching_functions.py::test_searchsorted
-### Missing argument `sorter`
 array_api_tests/test_searching_functions.py::test_searchsorted_with_scalars
 
-## Other failures
 ### returns uint32 indices instead of the required default signed integer dtype
 array_api_tests/test_searching_functions.py::test_argmax
 ### returns uint32 indices instead of the required default signed integer dtype
@@ -247,20 +178,12 @@ array_api_tests/test_sorting_functions.py::test_sort
 
 # test_special_cases.py
 ## Special cases
-array_api_tests/test_special_cases.py::test_unary[expm1((real(x_i) is +0 or real(x_i) == -0) and imag(x_i) is +0) -> 0 + 0j]
-array_api_tests/test_special_cases.py::test_unary[expm1(isfinite(real(x_i)) and imag(x_i) is +infinity) -> NaN + NaN j]
-array_api_tests/test_special_cases.py::test_unary[expm1(isfinite(real(x_i)) and imag(x_i) is NaN) -> NaN + NaN j]
-array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is +infinity and imag(x_i) is +0) -> +infinity + 0j]
 array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is -infinity and imag(x_i) is +infinity) -> -1 + 0j]
 array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is +infinity and imag(x_i) is +infinity) -> infinity + NaN j]
 array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is -infinity and imag(x_i) is NaN) -> -1 + 0j]
 array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is +infinity and imag(x_i) is NaN) -> infinity + NaN j]
-array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is NaN and imag(x_i) is +0) -> NaN + 0j]
-array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is NaN and not imag(x_i) == 0) -> NaN + NaN j]
-array_api_tests/test_special_cases.py::test_unary[expm1(real(x_i) is NaN and imag(x_i) is NaN) -> NaN + NaN j]
 array_api_tests/test_special_cases.py::test_unary[log1p((real(x_i) is +infinity or real(x_i) == -infinity) and imag(x_i) is NaN) -> +infinity + NaN j]
 array_api_tests/test_special_cases.py::test_unary[log1p(real(x_i) is NaN and imag(x_i) is +infinity) -> +infinity + NaN j]
-array_api_tests/test_special_cases.py::test_unary[sign(x_i is NaN) -> NaN]
 array_api_tests/test_special_cases.py::test_unary[sinh(real(x_i) is +0 and imag(x_i) is +infinity) -> 0 + NaN j]
 array_api_tests/test_special_cases.py::test_unary[sinh(real(x_i) is +0 and imag(x_i) is NaN) -> 0 + NaN j]
 array_api_tests/test_special_cases.py::test_unary[sinh(real(x_i) is +infinity and imag(x_i) is +0) -> +infinity + 0j]
@@ -273,10 +196,6 @@ array_api_tests/test_special_cases.py::test_unary[tanh(real(x_i) is +0 and imag(
 array_api_tests/test_special_cases.py::test_unary[tanh(real(x_i) is +infinity and imag(x_i) is +infinity) -> 1 + 0j]
 array_api_tests/test_special_cases.py::test_unary[tanh(real(x_i) is +infinity and imag(x_i) is NaN) -> 1 + 0j]
 array_api_tests/test_special_cases.py::test_unary[tanh(real(x_i) is NaN and imag(x_i) is +0) -> NaN + 0j]
-array_api_tests/test_special_cases.py::test_binary[copysign(x1_i is NaN and x2_i < 0) -> NaN]
-array_api_tests/test_special_cases.py::test_binary[copysign(x1_i is NaN and x2_i is -0) -> NaN]
-array_api_tests/test_special_cases.py::test_binary[copysign(x1_i is NaN and x2_i is +0) -> NaN]
-array_api_tests/test_special_cases.py::test_binary[copysign(x1_i is NaN and x2_i > 0) -> NaN]
 array_api_tests/test_special_cases.py::test_binary[nextafter(x1_i is NaN or x2_i is NaN) -> NaN]
 array_api_tests/test_special_cases.py::test_binary[nextafter(x1_i is -0 and x2_i is +0) -> +0]
 array_api_tests/test_special_cases.py::test_binary[nextafter(x1_i is +0 and x2_i is -0) -> -0]
@@ -316,17 +235,6 @@ array_api_tests/test_special_cases.py::test_unary[asinh(real(x_i) is NaN and isf
 array_api_tests/test_special_cases.py::test_unary[asinh(real(x_i) is NaN and imag(x_i) is +infinity) -> \u00b1infinity + NaN j]
 array_api_tests/test_special_cases.py::test_unary[asinh(real(x_i) is NaN and imag(x_i) is NaN) -> NaN + NaN j]
 array_api_tests/test_special_cases.py::test_unary[atan(x_i is -0) -> -0]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is +0 and imag(x_i) is +0) -> +0 + 0j]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is +0 and imag(x_i) is NaN) -> +0 + NaN j]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is 1 and imag(x_i) is +0) -> +infinity + 0j]
-array_api_tests/test_special_cases.py::test_unary[atanh(isfinite(real(x_i)) and real(x_i) > 0 and imag(x_i) is +infinity) -> +0 + \u03c0j/2]
-array_api_tests/test_special_cases.py::test_unary[atanh(isfinite(real(x_i)) and real(x_i) != 0 and imag(x_i) is NaN) -> NaN + NaN j]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is +infinity and isfinite(imag(x_i)) and imag(x_i) > 0) -> +0 + \u03c0j/2]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is +infinity and imag(x_i) is +infinity) -> +0 + \u03c0j/2]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is +infinity and imag(x_i) is NaN) -> +0 + NaN j]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is NaN and isfinite(imag(x_i))) -> NaN + NaN j]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is NaN and imag(x_i) is +infinity) -> \u00b10 + \u03c0j/2]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is NaN and imag(x_i) is NaN) -> NaN + NaN j]
 array_api_tests/test_special_cases.py::test_unary[clip(x_i is NaN) -> NaN]
 array_api_tests/test_special_cases.py::test_unary[cosh(real(x_i) is +0 and imag(x_i) is +infinity) -> NaN + 0j]
 array_api_tests/test_special_cases.py::test_unary[cosh(real(x_i) is +0 and imag(x_i) is NaN) -> NaN + 0j]
@@ -340,7 +248,6 @@ array_api_tests/test_special_cases.py::test_unary[acos(real(x_i) is +infinity an
 array_api_tests/test_special_cases.py::test_unary[acos(real(x_i) is -infinity and imag(x_i) is +infinity) -> 3\u03c0/4 - infinity j]
 array_api_tests/test_special_cases.py::test_unary[acos(real(x_i) is NaN and imag(x_i) is +infinity) -> NaN - infinity j]
 array_api_tests/test_special_cases.py::test_unary[asinh(real(x_i) is NaN and imag(x_i) is +infinity) -> \xb1infinity + NaN j]
-array_api_tests/test_special_cases.py::test_unary[atanh(real(x_i) is NaN and imag(x_i) is +infinity) -> \xb10 + \u03c0j/2]
 array_api_tests/test_special_cases.py::test_unary[acos(isfinite(real(x_i)) and imag(x_i) is +infinity) -> \u03c0/2 - infinity j]
 array_api_tests/test_special_cases.py::test_unary[acos(real(x_i) is -infinity and isfinite(imag(x_i)) and imag(x_i) > 0) -> \u03c0 - infinity j]
 array_api_tests/test_special_cases.py::test_unary[acos(real(x_i) is +infinity and isfinite(imag(x_i)) and imag(x_i) > 0) -> +0 - infinity j]
