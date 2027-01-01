@@ -4852,7 +4852,8 @@ TEST_CASE("test affine quantized matmul accumulates in float32 on the cpu") {
               float32,
               s);
           auto y_ref = matmul(astype(x, float32, s), tr ? transpose(w, s) : w, s);
-          auto y = quantized_matmul(x, q, scales, biases, tr, gs, bits, "affine", s);
+          auto y = quantized_matmul(
+              x, q, scales, biases, tr, gs, bits, "affine", std::nullopt, s);
           CHECK(array_equal(y, astype(y_ref, dtype, s), false, s).item<bool>());
         }
       }
@@ -7520,6 +7521,7 @@ TEST_CASE(
         32,
         8,
         "mxfp8",
+        std::nullopt,
         cpu);
     CHECK(all(isnan(slice(y, {0, 0}, {m, 2}, cpu), cpu), cpu).item<bool>());
     CHECK_FALSE(
@@ -7562,6 +7564,7 @@ TEST_CASE(
       16,
       4,
       "nvfp4",
+      std::nullopt,
       cpu);
   CHECK(all(isnan(slice(y4, {0, 0}, {1, 2}, cpu), cpu), cpu).item<bool>());
   CHECK_FALSE(
@@ -7591,11 +7594,29 @@ TEST_CASE(
       float32,
       cpu);
   auto yf = quantized_matmul(
-      eye(64, float32, cpu), wf, sf, std::nullopt, true, 32, 8, "mxfp8", cpu);
+      eye(64, float32, cpu),
+      wf,
+      sf,
+      std::nullopt,
+      true,
+      32,
+      8,
+      "mxfp8",
+      std::nullopt,
+      cpu);
   CHECK(array_equal(yf, transpose(rf, cpu), cpu).item<bool>());
   // Not transposed: fp_qmm decodes the weights through FP8_LUT.
   auto yn = quantized_matmul(
-      eye(4, float32, cpu), wf, sf, std::nullopt, false, 32, 8, "mxfp8", cpu);
+      eye(4, float32, cpu),
+      wf,
+      sf,
+      std::nullopt,
+      false,
+      32,
+      8,
+      "mxfp8",
+      std::nullopt,
+      cpu);
   CHECK(array_equal(yn, rf, cpu).item<bool>());
 }
 
@@ -7847,37 +7868,27 @@ TEST_CASE("test sdpa with strided sinks") {
 }
 
 TEST_CASE("test qqmm with an unquantized weight") {
-  // An unquantized w must raise quantized.cpp's error, also with scales,
-  // which qqmm accepts since it checks scales only for a quantized w.
+  // qqmm refuses scales for an unquantized w. Without them the evaluation must
+  // raise quantized.cpp's error, also with global scales.
   StreamOrDevice cpu = Device::cpu;
   int K = 64;
   int N = 32;
   auto x = ones({1, K}, float32, cpu);
   auto w = ones({N, K}, float32, cpu);
-  auto with_scales = qqmm(
-      x,
-      w,
-      zeros({N, K / 16}, uint8, cpu),
-      std::nullopt,
-      std::nullopt,
-      "nvfp4",
-      std::nullopt,
-      std::nullopt,
-      cpu);
   CHECK_THROWS_WITH_AS(
-      sum(with_scales, cpu).item<float>(),
-      "[QQMatmul] Weights must be quantized.",
-      std::runtime_error);
+      qqmm(
+          x,
+          w,
+          zeros({N, K / 16}, uint8, cpu),
+          "nvfp4",
+          std::nullopt,
+          std::nullopt,
+          std::nullopt,
+          cpu),
+      "[qqmm] Scales must not be provided if second argument is not quantized.",
+      std::invalid_argument);
   auto with_global_scales = qqmm(
-      x,
-      w,
-      std::nullopt,
-      std::nullopt,
-      std::nullopt,
-      "nvfp4",
-      array(1.0f),
-      array(1.0f),
-      cpu);
+      x, w, std::nullopt, "nvfp4", std::nullopt, array(1.0f), array(1.0f), cpu);
   CHECK_THROWS_WITH_AS(
       sum(with_global_scales, cpu).item<float>(),
       "[QQMatmul] Weights must be quantized.",
@@ -7886,9 +7897,8 @@ TEST_CASE("test qqmm with an unquantized weight") {
       x,
       w,
       std::nullopt,
-      std::nullopt,
-      std::nullopt,
       "nvfp4",
+      std::nullopt,
       std::nullopt,
       std::nullopt,
       cpu);

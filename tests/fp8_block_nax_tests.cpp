@@ -96,7 +96,7 @@ TEST_CASE("test block-scaled fp8 dequantize and qmm across all Metal/NAX paths")
             continue;
           }
           auto x = astype(random::normal({M, K}, float32, random::key(M * 17 + N)), dt);
-          auto y = quantized_matmul(x, wq, scales, std::nullopt, true, 128, 8, "fp8", gpu);
+          auto y = quantized_matmul(x, wq, scales, std::nullopt, true, 128, 8, "fp8", std::nullopt, gpu);
           auto ref = matmul(astype(x, float32), transpose(w_hat));
           eval(y, ref);
           CAPTURE(N);
@@ -114,7 +114,7 @@ TEST_CASE("test block-scaled fp8 dequantize and qmm across all Metal/NAX paths")
     auto [wq, scales, w_hat] = make_fp8_block_weight({K, N}, float32, 777 + K);
     for (int M : std::vector<int>{1, 4, 64}) {
       auto x = astype(random::normal({M, K}, float32, random::key(M + K)), bfloat16);
-      auto y = quantized_matmul(x, wq, scales, std::nullopt, false, 128, 8, "fp8", gpu);
+      auto y = quantized_matmul(x, wq, scales, std::nullopt, false, 128, 8, "fp8", std::nullopt, gpu);
       auto ref = matmul(astype(x, float32), w_hat);
       eval(y, ref);
       check_close(y, ref, 2e-2f);
@@ -126,7 +126,7 @@ TEST_CASE("test block-scaled fp8 dequantize and qmm across all Metal/NAX paths")
     auto [wq, scales, w_hat] = make_fp8_block_weight({3, N, K}, float32, 999 + N);
     for (int M : std::vector<int>{1, 4, 64}) {
       auto x = astype(random::normal({3, M, K}, float32, random::key(M + 13)), bfloat16);
-      auto y = quantized_matmul(x, wq, scales, std::nullopt, true, 128, 8, "fp8", gpu);
+      auto y = quantized_matmul(x, wq, scales, std::nullopt, true, 128, 8, "fp8", std::nullopt, gpu);
       auto ref = matmul(astype(x, float32), swapaxes(w_hat, -1, -2));
       eval(y, ref);
       check_close(y, ref, 2e-2f);
