@@ -4903,7 +4903,7 @@ TEST_CASE("test qqmm of a block of zeros") {
       bfloat16);
   auto q = quantize(w, 32, 8, "mxfp8");
   auto x = zeros({1, 128}, bfloat16);
-  auto y = qqmm(x, q[0], q[1], 32, 8, "mxfp8");
+  auto y = qqmm(x, q[0], q[1], "mxfp8");
   CHECK(array_equal(y, zeros({1, 128}, bfloat16)).item<bool>());
 }
 
