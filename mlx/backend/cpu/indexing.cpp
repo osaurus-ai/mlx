@@ -105,7 +105,7 @@ void gather(
 
 #if !defined(MLX_USE_HIGHWAY_KERNELS)
   size_t out_idx = 0;
-  for (int idx = 0; idx < ind_size; idx++) {
+  for (size_t idx = 0; idx < ind_size; idx++) {
     size_t src_idx = 0;
     for (int ii = 0; ii < inds.size(); ++ii) {
       auto ax = axes[ii];
@@ -155,7 +155,7 @@ void gather(
               dst_ptr + out_idx);
           out_idx += slice_size;
         } else {
-          for (int jj = 0; jj < slice_size; jj++) {
+          for (size_t jj = 0; jj < slice_size; jj++) {
             dst_ptr[out_idx++] = src_ptr[src_idx + my_src_it.loc];
             my_src_it.step();
           }
@@ -180,7 +180,7 @@ void gather(
           src_ptr + src_idx, src_ptr + src_idx + slice_size, dst_ptr + out_idx);
       out_idx += slice_size;
     } else {
-      for (int jj = 0; jj < slice_size; jj++) {
+      for (size_t jj = 0; jj < slice_size; jj++) {
         dst_ptr[out_idx++] = src_ptr[src_idx + src_it.loc];
         src_it.step();
 #else
@@ -209,7 +209,7 @@ void gather(
             dst_ptr + out_idx);
         out_idx += slice_size;
       } else {
-        for (int jj = 0; jj < slice_size; jj++) {
+        for (size_t jj = 0; jj < slice_size; jj++) {
           dst_ptr[out_idx++] = src_ptr[src_idx + src_it.loc];
           src_it.step();
         }
@@ -483,7 +483,7 @@ void scatter(
 
   auto out_ptr = out.data<InT>();
   auto upd_ptr = updates.data<InT>();
-  for (int i = 0; i < n_updates; ++i) {
+  for (size_t i = 0; i < n_updates; ++i) {
     size_t out_offset = 0;
     for (int j = 0; j < inds.size(); ++j) {
       auto ax = axes[j];
@@ -494,7 +494,7 @@ void scatter(
       out_offset += (idx_val * out.strides()[ax]);
     }
     update_it.seek(i * update_size);
-    for (int j = 0; j < update_size; ++j) {
+    for (size_t j = 0; j < update_size; ++j) {
       OpT{}(upd_ptr[update_it.loc], out_ptr + out_offset + out_it.loc);
       update_it.step();
       out_it.step();
