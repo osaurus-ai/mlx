@@ -85,7 +85,7 @@ std::vector<float> through_qqmm(
   auto x = array(values.data(), {1, k}, float32);
   auto identity = eye(k, float32);
   auto qw = quantize(identity, 32, bits, mode);
-  auto y = qqmm(x, qw[0], qw[1], 32, bits, mode);
+  auto y = qqmm(x, qw[0], qw[1], mode);
   std::vector<float> out(k);
   for (int i = 0; i < k; ++i) {
     out[i] = slice(y, {0, i}, {1, i + 1}).item<float>();
@@ -103,8 +103,8 @@ TEST_CASE("highway mxfp8 reads an E8M0 scale of 0xFF as NaN") {
       w, scales, std::nullopt, 32, 8, "mxfp8", std::nullopt, std::nullopt, s);
   CHECK(all(isnan(d, s), s).item<bool>());
   auto x = ones({1, 64}, float32, s);
-  auto y =
-      quantized_matmul(x, w, scales, std::nullopt, true, 32, 8, "mxfp8", s);
+  auto y = quantized_matmul(
+      x, w, scales, std::nullopt, true, 32, 8, "mxfp8", std::nullopt, s);
   CHECK(all(isnan(y, s), s).item<bool>());
 }
 

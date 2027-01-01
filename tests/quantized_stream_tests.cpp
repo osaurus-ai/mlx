@@ -174,7 +174,16 @@ TEST_CASE("test affine quantized matmul casts preserve explicit stream") {
               stream);
           eval(x, q[0], q[1], q[2]);
           auto y = quantized_matmul(
-              x, q[0], q[1], q[2], true, group_size, bits, "affine", stream);
+              x,
+              q[0],
+              q[1],
+              q[2],
+              true,
+              group_size,
+              bits,
+              "affine",
+              std::nullopt,
+              stream);
           REQUIRE(y.has_primitive());
           CHECK(y.primitive().stream() == stream);
           CHECK(y.dtype() == float32);
@@ -195,6 +204,7 @@ TEST_CASE("test affine quantized matmul casts preserve explicit stream") {
               group_size,
               bits,
               "affine",
+              std::nullopt,
               stream);
           CHECK(array_equal(y, reference, false, stream).item<bool>());
           synchronize(stream);
@@ -276,8 +286,8 @@ TEST_CASE("test mixed bf16 and f16 quantized_matmul") {
       CAPTURE(device);
       CAPTURE(bits);
       auto [x, w, scales, biases, deq] = mixed_inputs(bits, cpu);
-      auto y =
-          quantized_matmul(x, w, scales, biases, true, 64, bits, "affine", s);
+      auto y = quantized_matmul(
+          x, w, scales, biases, true, 64, bits, "affine", std::nullopt, s);
       // A BLAS matmul, not the quantized kernels.
       auto ref = matmul(astype(x, float32, cpu), transpose(*deq, cpu), cpu);
       CHECK(y.dtype() == bfloat16);
@@ -287,7 +297,8 @@ TEST_CASE("test mixed bf16 and f16 quantized_matmul") {
   }
   // 6 bits keeps its float32 output: the op still promotes.
   auto [x, w, scales, biases, deq] = mixed_inputs(6, cpu);
-  auto y = quantized_matmul(x, w, scales, biases, true, 64, 6, "affine", cpu);
+  auto y = quantized_matmul(
+      x, w, scales, biases, true, 64, 6, "affine", std::nullopt, cpu);
   CHECK(y.dtype() == float32);
   CHECK(y.inputs()[0].dtype() == float32);
   auto ref = quantized_matmul(
@@ -299,6 +310,7 @@ TEST_CASE("test mixed bf16 and f16 quantized_matmul") {
       64,
       6,
       "affine",
+      std::nullopt,
       cpu);
   CHECK(array_equal(y, ref, false, cpu).item<bool>());
 }
@@ -389,7 +401,16 @@ TEST_CASE("test int16 scales with f16 biases promote") {
       // A failed op leaves its error on its stream, for the stream's next
       // eval to throw. So each op gets a new stream.
       auto y = quantized_matmul(
-          x, w, scales, biases, true, 64, bits, "affine", new_stream(device));
+          x,
+          w,
+          scales,
+          biases,
+          true,
+          64,
+          bits,
+          "affine",
+          std::nullopt,
+          new_stream(device));
       CHECK(y.dtype() == float32);
       CHECK(array_equal(y, ref, false, cpu).item<bool>());
       auto g = gather_qmm(
@@ -445,7 +466,16 @@ TEST_CASE("test quantized matmul on the cpu with no rows or no K") {
           CHECK_EQ(min(dirty, s).item<float>(), 1.0f);
         }
         auto y = quantized_matmul(
-            x, w, scales, biases, transpose, group_size, 4, mode, s);
+            x,
+            w,
+            scales,
+            biases,
+            transpose,
+            group_size,
+            4,
+            mode,
+            std::nullopt,
+            s);
         CHECK(y.shape() == Shape{M, N});
         // Compare with a scalar, so that no other array takes the buffer.
         CHECK(all(equal(y, array(0.0f), s), s).item<bool>());
@@ -461,7 +491,8 @@ TEST_CASE("test mixed bf16 and f16 quantized matmul with K = 0") {
   auto w = zeros({64, 0}, uint32, s);
   auto scales = zeros({64, 0}, float16, s);
   auto biases = zeros({64, 0}, float16, s);
-  auto y = quantized_matmul(x, w, scales, biases, true, 64, 4, "affine", s);
+  auto y = quantized_matmul(
+      x, w, scales, biases, true, 64, 4, "affine", std::nullopt, s);
   CHECK(y.shape() == Shape{1, 64});
   CHECK_EQ(y.dtype(), float32);
   CHECK(array_equal(y, zeros({1, 64}, float32, s), s).item<bool>());
@@ -474,9 +505,8 @@ TEST_CASE("test qqmm on the cpu with K = 0 or N = 0") {
       ones({1, 0}, float32, s),
       zeros({64, 0}, uint32, s),
       zeros({64, 0}, uint8, s),
-      32,
-      4,
       "mxfp4",
+      std::nullopt,
       std::nullopt,
       std::nullopt,
       s);
@@ -488,9 +518,8 @@ TEST_CASE("test qqmm on the cpu with K = 0 or N = 0") {
       ones({1, 32}, float32, s),
       zeros({0, 4}, uint32, s),
       zeros({0, 1}, uint8, s),
-      32,
-      4,
       "mxfp4",
+      std::nullopt,
       std::nullopt,
       std::nullopt,
       s);
@@ -555,7 +584,16 @@ TEST_CASE("test quantized matmul with a 2-D x and an empty batch of w") {
     auto x = ones({2, 64}, float32, s);
     CHECK_THROWS_AS(
         sum(quantized_matmul(
-                x, w, scales, biases, true, group_size, 4, mode, s),
+                x,
+                w,
+                scales,
+                biases,
+                true,
+                group_size,
+                4,
+                mode,
+                std::nullopt,
+                s),
             s)
             .item<float>(),
         std::invalid_argument);
@@ -623,7 +661,7 @@ TEST_CASE("test qqmm on the cpu applies the nvfp4 global scales") {
     CHECK(array_equal(w_hat, w, false, s).item<bool>());
     CHECK(array_equal(x_hat, x, false, s).item<bool>());
     auto expected = matmul(x_hat, transpose(w_hat, s), s);
-    auto y = qqmm(x, w_q[0], w_q[1], 16, 4, "nvfp4", g_x, g_w, s);
+    auto y = qqmm(x, w_q[0], w_q[1], "nvfp4", std::nullopt, g_x, g_w, s);
     CHECK(array_equal(y, expected, false, s).item<bool>());
   }
 }

@@ -115,7 +115,7 @@ TEST_CASE(
               {},
               std::nullopt,
               false,
-              {});
+              StreamOrDevice{});
           eval(outs[0]);
           // `outs`, `a`, `b`, `c` go out of scope here. Without the
           // retain-on-bind fix and with cache pressure (limit=0),

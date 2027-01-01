@@ -34,7 +34,7 @@ TEST_CASE("test upstream Metal thin GEMM and quantized row boundaries") {
         auto quantized = quantize(w, 64, bits, "affine", std::nullopt, Device::gpu);
         auto decoded = dequantize(quantized[0], quantized[1], quantized[2], 64, bits, "affine", std::nullopt, dtype, Device::cpu);
         auto expected = matmul(astype(input, float32, Device::cpu), transpose(astype(decoded, float32, Device::cpu), Device::cpu), Device::cpu);
-        auto actual = quantized_matmul(input, quantized[0], quantized[1], quantized[2], true, 64, bits, "affine", Device::gpu);
+        auto actual = quantized_matmul(input, quantized[0], quantized[1], quantized[2], true, 64, bits, "affine", std::nullopt, Device::gpu);
         check_relative_rms(actual, expected, tolerance);
       }
     }
@@ -76,7 +76,7 @@ TEST_CASE("test upstream Metal FP4 half and bfloat fallback numerical parity") {
         CAPTURE(rows);
         auto input = astype(reshape(cos(arange(rows * 2560, float32, Device::cpu), Device::cpu), {rows, 2560}, Device::cpu), dtype, Device::gpu);
         auto expected = matmul(astype(input, float32, Device::cpu), transpose(decoded, Device::cpu), Device::cpu);
-        auto actual = quantized_matmul(input, quantized[0], quantized[1], std::nullopt, true, group_size, 4, mode, Device::gpu);
+        auto actual = quantized_matmul(input, quantized[0], quantized[1], std::nullopt, true, group_size, 4, mode, std::nullopt, Device::gpu);
         check_relative_rms(actual, expected, dtype == bfloat16 ? 0.015f : 0.003f);
       }
     }
@@ -111,7 +111,7 @@ TEST_CASE("test one-bit affine endpoints CPU GPU and small-K dispatch") {
             INFO("scales=" << quantized[1] << " biases=" << quantized[2]);
             INFO("decoded=" << decoded << " weights=" << weights);
             REQUIRE(array_equal(decoded, weights, false, Device::cpu).item<bool>());
-            auto result = quantized_matmul(astype(input, dtype, device), quantized[0], quantized[1], quantized[2], true, group, 1, "affine", device);
+            auto result = quantized_matmul(astype(input, dtype, device), quantized[0], quantized[1], quantized[2], true, group, 1, "affine", std::nullopt, device);
             check_relative_rms(result, expected, dtype == bfloat16 ? 0.015f : 0.003f);
           }
         }

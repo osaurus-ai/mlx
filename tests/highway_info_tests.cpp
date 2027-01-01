@@ -121,8 +121,8 @@ TEST_CASE("highway mxfp8 matmul decodes every E4M3 code on every target") {
     MESSAGE(std::string(hi::target_name(target)));
     hi::set_targets_for_test(target);
     hi::reset_stats();
-    auto y =
-        quantized_matmul(x, w, scales, std::nullopt, true, 32, 8, "mxfp8", cpu);
+    auto y = quantized_matmul(
+        x, w, scales, std::nullopt, true, 32, 8, "mxfp8", std::nullopt, cpu);
     CHECK(all(isnan(slice(y, {0, 0}, {1, 2}, cpu), cpu), cpu).item<bool>());
     CHECK_FALSE(
         any(isnan(slice(y, {0, 2}, {1, 8}, cpu), cpu), cpu).item<bool>());
@@ -133,7 +133,16 @@ TEST_CASE("highway mxfp8 matmul decodes every E4M3 code on every target") {
     CHECK(hi::stats(hi::Family::QmmFp).executed == target);
     hi::reset_stats();
     auto yf = quantized_matmul(
-        eye(64, float32, cpu), wf, sf, std::nullopt, true, 32, 8, "mxfp8", cpu);
+        eye(64, float32, cpu),
+        wf,
+        sf,
+        std::nullopt,
+        true,
+        32,
+        8,
+        "mxfp8",
+        std::nullopt,
+        cpu);
     CHECK(array_equal(yf, rf, cpu).item<bool>());
     auto s = hi::stats(hi::Family::QmmFp);
     CHECK(s.executed == target);

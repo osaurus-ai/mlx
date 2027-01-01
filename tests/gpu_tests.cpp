@@ -858,6 +858,7 @@ TEST_CASE("test gated delta update on the gpu with a gate per channel") {
       CHECK(allclose(gpu[1], cpu[1], 1e-4, 1e-4).item<bool>());
     }
   }
+}
 
 TEST_CASE("test gpu gated delta chunk size does not stick to the first call") {
   auto step = [](int T) {
